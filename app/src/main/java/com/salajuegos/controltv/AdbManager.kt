@@ -6,6 +6,7 @@ import com.tananaev.adblib.AdbBase64
 import com.tananaev.adblib.AdbConnection
 import com.tananaev.adblib.AdbCrypto
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -56,8 +57,8 @@ object AdbManager {
             var conn: AdbConnection? = null
             try {
                 socket = Socket()
-                socket.soTimeout = 1800
-                socket.connect(InetSocketAddress(ip, 5555), 1300)
+                socket.soTimeout = 2000
+                socket.connect(InetSocketAddress(ip, 5555), 1400)
                 conn = AdbConnection.create(socket, obtenerCrypto(context))
                 conn.connect()
 
@@ -90,105 +91,90 @@ object AdbManager {
         forzarRedeteccion: Boolean = false
     ): Boolean {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_HDMI, Context.MODE_PRIVATE)
-        val claveUri = "${ip}_hdmi_auto_uri"
-        val clavePuerto = "${ip}_hdmi_auto_port"
+        val claveUri = "${ip}_hdmi1_uri"
 
-        var uriGuardada = if (forzarRedeteccion) null else prefs.getString(claveUri, null)
-        var puertoDetectado = if (forzarRedeteccion) 0 else prefs.getInt(clavePuerto, 0)
+        var uriHdmi1 = if (forzarRedeteccion) null else prefs.getString(claveUri, null)
 
-        if (uriGuardada.isNullOrBlank()) {
+        if (uriHdmi1.isNullOrBlank()) {
             val salida = ejecutar(
                 context = context,
                 ip = ip,
-                comando = "dumpsys tv_input; echo '===HDMI_CTL==='; dumpsys hdmi_control 2>/dev/null",
+                comando = "dumpsys tv_input",
                 esAccionManual = true
             )
 
             if (!salida.isNullOrBlank()) {
-                val (inputId, puerto) = detectarHdmiActivo(salida)
-                puertoDetectado = puerto
+                val inputId = detectarIdHdmi1(salida)
                 if (!inputId.isNullOrBlank()) {
                     val codificado = URLEncoder.encode(inputId, "UTF-8")
-                    uriGuardada = "content://android.media.tv/passthrough/$codificado"
-                    prefs.edit()
-                        .putString(claveUri, uriGuardada)
-                        .putInt(clavePuerto, puertoDetectado)
-                        .apply()
+                    uriHdmi1 = "content://android.media.tv/passthrough/$codificado"
+                    prefs.edit().putString(claveUri, uriHdmi1).apply()
                 }
             }
         }
 
-        if (!uriGuardada.isNullOrBlank()) {
-            val cmdUri = "am start -a android.intent.action.VIEW -d \"$uriGuardada\" --activity-clear-top --activity-single-top"
-            val ok = ejecutar(context, ip, cmdUri, esAccionManual = true) != null
-            if (ok) return true
+        // Salto directo a HDMI 1 (TIF estándar + fallback DEFAULT + KEYCODE_TV_INPUT_HDMI_1 = 243)
+        val comandoCambio = if (!uriHdmi1.isNullOrBlank()) {
+            "am start -a android.intent.action.VIEW -d \"$uriHdmi1\" -f 0x10000000 2>/dev/null || " +
+            "am start -a android.intent.action.VIEW -c android.intent.category.DEFAULT -d \"$uriHdmi1\" -f 0x10000000 2>/dev/null; " +
+            "input keyevent 243"
+        } else {
+            "input keyevent 243"
         }
 
-        val keycode = when (puertoDetectado) {
-            2 -> "KEYCODE_TV_INPUT_HDMI_2"
-            3 -> "KEYCODE_TV_INPUT_HDMI_3"
-            4 -> "KEYCODE_TV_INPUT_HDMI_4"
-            else -> "KEYCODE_TV_INPUT_HDMI_1"
-        }
-        return ejecutar(context, ip, "input keyevent $keycode", esAccionManual = true) != null
+        val primerIntento = ejecutar(context, ip, comandoCambio, esAccionManual = true) != null
+        delay(1800)
+        ejecutar(context, ip, comandoCambio, esAccionManual = true)
+        return primerIntento
     }
 
-    private fun detectarHdmiActivo(salidaDumpsys: String): Pair<String?, Int> {
-        val bloquesTvInput = salidaDumpsys.substringBefore("===HDMI_CTL===")
-        val bloqueHdmiCtl = salidaDumpsys.substringAfter("===HDMI_CTL===", "")
+    private fun detectarIdHdmi1(salidaTvInput: String): String? {
+        data class Entrada(val id: String, val puerto: Int, val ordenHW: Int)
+        val entradas = mutableListOf<Entrada>()
 
-        // 1. Buscar puerto con consola físicamente conectada en hdmi_control (port_id: X, ... connected: true)
-        var puertoConectado = 0
-        val regexPuertoConectado = Regex("""port_id:\s*(\d+).*?connected:\s*true""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-        regexPuertoConectado.find(bloqueHdmiCtl)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
-            if (it in 1..4) puertoConectado = it
-        }
-
-        // 2. Extraer todos los TvInputInfo de tipo HDMI en el sistema
-        data class EntradaHdmi(val id: String, val puerto: Int, val conectado: Boolean)
-        val entradas = mutableListOf<EntradaHdmi>()
-
-        val lineas = bloquesTvInput.lines()
+        val lineas = salidaTvInput.lines()
         for (i in lineas.indices) {
             val linea = lineas[i]
             if (!linea.contains("TvInputInfo{", ignoreCase = true)) continue
-            if (!linea.contains("hdmi", ignoreCase = true) && !linea.contains("HW", ignoreCase = true)) continue
 
             val idMatch = Regex("""id=([^\s,}]+)""").find(linea)?.groupValues?.getOrNull(1) ?: continue
-            val ventanaContexto = lineas.subList(maxOf(0, i - 2), minOf(lineas.size, i + 6)).joinToString(" ")
+            val contexto = lineas.subList(maxOf(0, i - 2), minOf(lineas.size, i + 7)).joinToString(" ")
+
+            val esHdmi = linea.contains("hdmi", ignoreCase = true) ||
+                    linea.contains("HW", ignoreCase = true) ||
+                    contexto.contains("TYPE_HDMI", ignoreCase = true) ||
+                    contexto.contains("type=1007", ignoreCase = true)
+
+            if (!esHdmi) continue
 
             val puerto = Regex("""hdmi_port=(\d+)""", RegexOption.IGNORE_CASE)
-                .find(ventanaContexto)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                .find(contexto)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 ?: Regex("""[Hh][Dd][Mm][Ii][_\s]?(\d+)""").find(idMatch)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 ?: 0
 
-            val conectado = ventanaContexto.contains("isConnected=true", ignoreCase = true) ||
-                    ventanaContexto.contains("mIsConnected=true", ignoreCase = true) ||
-                    ventanaContexto.contains("status=CONNECTED", ignoreCase = true) ||
-                    ventanaContexto.contains("state=0", ignoreCase = true) ||
-                    (puertoConectado > 0 && puerto == puertoConectado)
+            val ordenHW = Regex("""HW(\d+)""", RegexOption.IGNORE_CASE)
+                .find(idMatch)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: 99
 
-            entradas.add(EntradaHdmi(idMatch, puerto, conectado))
+            entradas.add(Entrada(idMatch, puerto, ordenHW))
         }
 
-        val elegida = entradas.firstOrNull { it.conectado }
-            ?: entradas.firstOrNull { it.puerto == puertoConectado && puertoConectado > 0 }
-            ?: entradas.minByOrNull { if (it.puerto > 0) it.puerto else 99 }
+        // Prioridad absoluta al puerto 1 (sin importar si está conectado o apagado)
+        val hdmi1 = entradas.firstOrNull { it.puerto == 1 }
+            ?: entradas.filter { it.puerto == 0 }.minByOrNull { it.ordenHW }
+            ?: entradas.minByOrNull { if (it.puerto > 0) it.puerto else it.ordenHW }
 
-        if (elegida != null) {
-            return Pair(elegida.id, if (elegida.puerto > 0) elegida.puerto else puertoConectado.coerceAtLeast(1))
-        }
+        if (hdmi1 != null) return hdmi1.id
 
-        // 3. Respaldo genérico si el fabricante usa otro formato de línea
-        val regexIdFallback = Regex("""([a-zA-Z0-9._]+/\.?[a-zA-Z0-9._]*[Hh][Dd][Mm][Ii][a-zA-Z0-9._/]*)""")
-        val fallbackId = regexIdFallback.findAll(bloquesTvInput)
+        // Fallback genérico por orden alfabético/HW si el fabricante oculta etiquetas
+        return Regex("""([a-zA-Z0-9._]+/\.?[a-zA-Z0-9._]*(?:[Hh][Dd][Mm][Ii]|HW)[a-zA-Z0-9._/]*)""")
+            .findAll(salidaTvInput)
             .map { it.groupValues[1] }
             .distinct()
             .sorted()
             .firstOrNull()
-
-        return Pair(fallbackId, puertoConectado.coerceAtLeast(1))
     }
+
 
     fun limpiarCacheHdmi(context: Context, ip: String) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_HDMI, Context.MODE_PRIVATE)
