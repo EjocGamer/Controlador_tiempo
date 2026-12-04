@@ -21,7 +21,15 @@ jobs:
           gradle-version: '8.2'
           
       - name: Compilar APK
-        run: gradle assembleDebug --console=plain
+        run: |
+          gradle assembleDebug --console=plain > build_output.log 2>&1 || {
+            echo "### Error de compilación" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            grep -E "e: file|FAILURE|Exception|error:" -A 4 build_output.log | tail -n 40 >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            exit 1
+          }
+
         
       - name: Subir APK listo para descargar
         uses: actions/upload-artifact@v4
