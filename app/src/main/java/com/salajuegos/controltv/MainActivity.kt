@@ -644,9 +644,12 @@ class MainActivity : AppCompatActivity() {
             val sliderVolumen = SeekBar(this).apply {
                 max = 100
                 progress = 50
-                progressTintList = ColorStateList.valueOf(Color.parseColor("#64748B"))
-                thumbTintList = ColorStateList.valueOf(Color.parseColor("#94A3B8"))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    progressTintList = ColorStateList.valueOf(Color.parseColor("#64748B"))
+                    thumbTintList = ColorStateList.valueOf(Color.parseColor("#94A3B8"))
+                }
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onStartTrackingTouch(seekBar: SeekBar?) {
                         progresoAnterior = seekBar?.progress ?: 50
