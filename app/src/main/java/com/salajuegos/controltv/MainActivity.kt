@@ -371,8 +371,9 @@ class MainActivity : AppCompatActivity() {
             val headerCompacto = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                minHeight = dp(44)
+                minimumHeight = dp(44)
             }
+
 
             // Punto de estado circular brillante
             val puntoEstado = View(this).apply {
