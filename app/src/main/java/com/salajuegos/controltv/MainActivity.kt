@@ -2,7 +2,6 @@ package com.salajuegos.controltv
 
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -20,14 +19,16 @@ import kotlinx.coroutines.*
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.ceil
-import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var contenedorTvs: LinearLayout
     private val tarjetasExpandidas = HashSet<Int>()
-    private val maxVolumenTv = HashMap<Int, Int>()
     private val estadoMuteTv = HashMap<Int, Boolean>()
+
+    // Evita que VigilanteService revierta el botón Encender/Apagar mientras el TV se suspende o despierta
+    private val bloqueoEstadoEnergiaHasta = HashMap<Int, Long>()
+    private val estadoEnergiaForzado = HashMap<Int, Boolean>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,7 +39,6 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(16), dp(22), dp(16), dp(36))
         }
 
-        // Cabecera minimalista
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -220,8 +220,9 @@ class MainActivity : AppCompatActivity() {
         EstadoSala.segundos.remove(id)
         EstadoSala.esLibre.remove(id)
         tarjetasExpandidas.remove(id)
-        maxVolumenTv.remove(id)
         estadoMuteTv.remove(id)
+        bloqueoEstadoEnergiaHasta.remove(id)
+        estadoEnergiaForzado.remove(id)
 
         construirTarjetas()
         Toast.makeText(this, "Estación eliminada", Toast.LENGTH_SHORT).show()
@@ -537,7 +538,7 @@ class MainActivity : AppCompatActivity() {
             // Fila de 4 tarjetas cuadradas: [✕ Cerrar] [🕒 Tiempo Libre] [🔇 Aviso Ruido] [⏻ Encender/Apagar]
             val filaAcciones = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(0, 0, 0, dp(14))
+                setPadding(0, 0, 0, dp(12))
             }
 
             val btnCerrar = crearPillBoton(
@@ -624,53 +625,53 @@ class MainActivity : AppCompatActivity() {
             filaAcciones.addView(btnRuido)
             filaAcciones.addView(btnEnergiaUnico)
 
-            // Barra inferior de volumen: [Botón Mute con estado visual] + [Deslizador SeekBar]
+            // Barra inferior de volumen táctil: [🔇/🔊 Mute] [🔉 −] [🔊 +]
             val filaVolumen = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(2), dp(2), dp(2), dp(2))
             }
 
             val estaMuteado = estadoMuteTv[i] == true
-            val btnMuteIcono = TextView(this).apply {
-                text = if (estaMuteado) "🔇" else "🔊"
-                textSize = 17f
-                gravity = Gravity.CENTER
-                background = crearFondoRedondeado(
-                    if (estaMuteado) "#451A1E" else "#1E293B",
-                    10f,
-                    if (estaMuteado) "#EF4444" else "#334155"
-                )
-                setPadding(dp(10), dp(6), dp(10), dp(6))
+            val btnMute = crearPillBoton(
+                if (estaMuteado) "🔇 Mute" else "🔊 Mute",
+                if (estaMuteado) "#451A1E" else "#1E293B",
+                13f,
+                if (estaMuteado) "#EF4444" else "#334155",
+                14f
+            ).apply {
+                setTextColor(if (estaMuteado) Color.parseColor("#FCA5A5") else Color.parseColor("#E2E8F0"))
+                minHeight = dp(44)
+                minimumHeight = dp(44)
                 tag = "mute_$i"
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(0, 0, dp(10), 0) }
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f).apply {
+                    setMargins(0, 0, dp(4), 0)
+                }
                 setOnClickListener { alternarMuteTv(i) }
             }
 
-            val sliderVolumen = SeekBar(this).apply {
-                max = 100
-                progress = 50
-                tag = "vol_$i"
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    progressTintList = ColorStateList.valueOf(Color.parseColor("#38BDF8"))
-                    thumbTintList = ColorStateList.valueOf(Color.parseColor("#E2E8F0"))
+            val btnVolMenos = crearPillBoton("🔉 −", "#1E293B", 15f, "#334155", 14f).apply {
+                setTextColor(Color.parseColor("#E2E8F0"))
+                minHeight = dp(44)
+                minimumHeight = dp(44)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(4), 0, dp(4), 0)
                 }
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {}
-                    override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                        val porcentaje = seekBar?.progress ?: 50
-                        establecerVolumenPorcentaje(i, porcentaje)
-                    }
-                })
+                setOnClickListener { ajustarVolumenPaso(i, subir = false) }
             }
 
-            filaVolumen.addView(btnMuteIcono)
-            filaVolumen.addView(sliderVolumen)
+            val btnVolMas = crearPillBoton("🔊 +", "#1E293B", 15f, "#334155", 14f).apply {
+                setTextColor(Color.parseColor("#E2E8F0"))
+                minHeight = dp(44)
+                minimumHeight = dp(44)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(4), 0, 0, 0)
+                }
+                setOnClickListener { ajustarVolumenPaso(i, subir = true) }
+            }
+
+            filaVolumen.addView(btnMute)
+            filaVolumen.addView(btnVolMenos)
+            filaVolumen.addView(btnVolMas)
 
             panelDesplegable.addView(barraHerramientas)
             panelDesplegable.addView(filaTiempos1)
@@ -689,7 +690,7 @@ class MainActivity : AppCompatActivity() {
                 panelDesplegable.visibility = if (ahoraExpandida) View.VISIBLE else View.GONE
                 txtFlecha.text = if (ahoraExpandida) "⌃" else "⌄"
                 if (ahoraExpandida) {
-                    sincronizarVolumenActualTv(i)
+                    sincronizarEstadoMuteTv(i)
                 }
             }
 
@@ -698,22 +699,23 @@ class MainActivity : AppCompatActivity() {
             contenedorTvs.addView(card)
             pintarTarjeta(i)
             if (expandida) {
-                sincronizarVolumenActualTv(i)
+                sincronizarEstadoMuteTv(i)
             }
         }
     }
 
-    // ==================== CONTROL DE VOLUMEN Y MUTE ====================
+    // ==================== CONTROL DE VOLUMEN TÁCTIL Y MUTE ====================
 
     private fun actualizarEstiloBotonMute(id: Int, muteado: Boolean) {
         estadoMuteTv[id] = muteado
-        val btnMute = contenedorTvs.findViewWithTag<TextView>("mute_$id") ?: return
-        btnMute.text = if (muteado) "🔇" else "🔊"
+        val btnMute = contenedorTvs.findViewWithTag<Button>("mute_$id") ?: return
+        btnMute.text = if (muteado) "🔇 Mute" else "🔊 Mute"
         btnMute.background = crearFondoRedondeado(
             if (muteado) "#451A1E" else "#1E293B",
-            10f,
+            14f,
             if (muteado) "#EF4444" else "#334155"
         )
+        btnMute.setTextColor(if (muteado) Color.parseColor("#FCA5A5") else Color.parseColor("#E2E8F0"))
     }
 
     private fun alternarMuteTv(id: Int) {
@@ -735,61 +737,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun sincronizarVolumenActualTv(id: Int) {
+    private fun ajustarVolumenPaso(id: Int, subir: Boolean) {
         lifecycleScope.launch {
             val ip = obtenerIp(id)
-            val cmd = "dumpsys audio | awk '/- STREAM_MUSIC:/,/- STREAM_/' | grep -E 'Muted:|Current:|Max:' | head -n 6"
-            val salida = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true) ?: return@launch
-
-            val muteMatch = Regex("Muted:\\s*(true|false)", RegexOption.IGNORE_CASE).find(salida)?.groupValues?.getOrNull(1)
-            if (muteMatch != null) {
-                actualizarEstiloBotonMute(id, muteMatch.equals("true", ignoreCase = true))
-            }
-
-            val maxMatch = Regex("Max:\\s*(\\d+)").find(salida)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            val curMatch = Regex("Current:.*?(\\d+)").find(salida)?.groupValues?.getOrNull(1)?.toIntOrNull()
-
-            if (maxMatch != null && maxMatch > 0) {
-                maxVolumenTv[id] = maxMatch
-                if (curMatch != null) {
-                    val porcentaje = ((curMatch.coerceIn(0, maxMatch) * 100f) / maxMatch).roundToInt()
-                    val slider = contenedorTvs.findViewWithTag<SeekBar>("vol_$id")
-                    slider?.progress = porcentaje
-                }
-            }
-        }
-    }
-
-    private fun establecerVolumenPorcentaje(id: Int, porcentaje: Int) {
-        lifecycleScope.launch {
-            val ip = obtenerIp(id)
-            val pct = porcentaje.coerceIn(0, 100)
-
-            var maxVol = maxVolumenTv[id] ?: 0
-            if (maxVol <= 0) {
-                val info = AdbManager.ejecutar(
-                    this@MainActivity,
-                    ip,
-                    "dumpsys audio | awk '/- STREAM_MUSIC:/,/- STREAM_/' | grep 'Max:' | head -n 1",
-                    esAccionManual = true
-                )
-                maxVol = Regex("Max:\\s*(\\d+)").find(info ?: "")?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 30
-                if (maxVol > 0) maxVolumenTv[id] = maxVol
-            }
-
-            val nivelReal = ((pct / 100f) * maxVol).roundToInt().coerceIn(0, maxVol)
-            val cmd = """
-                cmd media_session volume --stream 3 --set $nivelReal 2>/dev/null
-                media volume --stream 3 --set $nivelReal 2>/dev/null
-                service call audio 10 i32 3 i32 $nivelReal i32 1 2>/dev/null
-                service call audio 11 i32 3 i32 $nivelReal i32 1 2>/dev/null
-            """.trimIndent().replace("\n", "; ")
-
+            val keycode = if (subir) 24 else 25 // 24 = VOLUME_UP, 25 = VOLUME_DOWN
+            val adj = if (subir) "raise" else "lower"
+            val cmd = "input keyevent $keycode; input keyevent $keycode; cmd media_session volume --stream 3 --adj $adj 2>/dev/null"
             val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
-
             if (res != null) {
                 EstadoSala.online[id] = true
-                if (pct > 0 && estadoMuteTv[id] == true) {
+                if (subir && estadoMuteTv[id] == true) {
                     actualizarEstiloBotonMute(id, false)
                 }
                 pintarTarjeta(id)
@@ -797,6 +754,18 @@ class MainActivity : AppCompatActivity() {
                 EstadoSala.online[id] = false
                 pintarTarjeta(id)
                 Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun sincronizarEstadoMuteTv(id: Int) {
+        lifecycleScope.launch {
+            val ip = obtenerIp(id)
+            val cmd = "dumpsys audio | awk '/- STREAM_MUSIC:/,/- STREAM_/' | grep 'Muted:' | head -n 1"
+            val salida = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true) ?: return@launch
+            val muteMatch = Regex("Muted:\\s*(true|false)", RegexOption.IGNORE_CASE).find(salida)?.groupValues?.getOrNull(1)
+            if (muteMatch != null) {
+                actualizarEstiloBotonMute(id, muteMatch.equals("true", ignoreCase = true))
             }
         }
     }
@@ -1228,8 +1197,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun estaEncendidoVisualmente(id: Int): Boolean {
+        val hasta = bloqueoEstadoEnergiaHasta[id] ?: 0L
+        if (System.currentTimeMillis() < hasta) {
+            return estadoEnergiaForzado[id] ?: (EstadoSala.online[id] == true)
+        }
+        return EstadoSala.online[id] == true
+    }
+
     private fun alternarEnergiaTv(id: Int) {
-        if (EstadoSala.online[id] == true) {
+        if (estaEncendidoVisualmente(id)) {
             apagarTvAhora(id)
         } else {
             encenderTv(id)
@@ -1242,6 +1219,8 @@ class MainActivity : AppCompatActivity() {
             val cmd = "am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion PERMITIR 2>/dev/null; input keyevent 224"
             val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
             if (res != null) {
+                bloqueoEstadoEnergiaHasta[id] = System.currentTimeMillis() + 8000L
+                estadoEnergiaForzado[id] = true
                 EstadoSala.online[id] = true
                 pintarTarjeta(id)
                 Toast.makeText(this@MainActivity, "Encendiendo ${obtenerNombre(id)}...", Toast.LENGTH_SHORT).show()
@@ -1295,6 +1274,8 @@ class MainActivity : AppCompatActivity() {
             val cmd = "rm -f /sdcard/Download/sala_fin.txt /sdcard/Download/sala_pid.txt /sdcard/Download/sala_libre.txt; am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion CLEAR 2>/dev/null; input keyevent 26"
             val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
             if (res != null) {
+                bloqueoEstadoEnergiaHasta[id] = System.currentTimeMillis() + 8000L
+                estadoEnergiaForzado[id] = false
                 EstadoSala.online[id] = false
                 EstadoSala.esLibre[id] = false
                 EstadoSala.segundos[id] = 0
@@ -1495,8 +1476,9 @@ class MainActivity : AppCompatActivity() {
         val btnEnergia = contenedorTvs.findViewWithTag<Button>("energia_$id")
 
         txtTitulo.text = nombre
+        val encendido = estaEncendidoVisualmente(id)
 
-        if (EstadoSala.online[id] != true) {
+        if (!encendido) {
             puntoEstado?.background = crearFondoRedondeado("#EF4444", 10f)
             txtSubEstado?.text = if (bloqueada) "Apagado • 🔒 Bloqueada" else "Apagado"
             txtReloj.text = "00:00:00"
