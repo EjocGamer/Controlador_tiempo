@@ -20,11 +20,13 @@ import kotlinx.coroutines.*
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var contenedorTvs: LinearLayout
     private val tarjetasExpandidas = HashSet<Int>()
+    private val maxVolumenTv = HashMap<Int, Int>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -153,10 +155,6 @@ class MainActivity : AppCompatActivity() {
         return prefs.getString("ip_$id", "192.168.1.${100 + id}") ?: "192.168.1.${100 + id}"
     }
 
-    private fun obtenerPuertoHdmi(id: Int): Int {
-        return getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getInt("puerto_hdmi_$id", 1)
-    }
-
     private fun obtenerTarifa15(id: Int): Int {
         return getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getInt("tarifa_15_$id", 1500)
     }
@@ -180,8 +178,7 @@ class MainActivity : AppCompatActivity() {
         t15: Int,
         t30: Int,
         t45: Int,
-        t60: Int,
-        puertoHdmi: Int = 1
+        t60: Int
     ) {
         val ipAnterior = obtenerIp(id)
         if (ipAnterior != ip) {
@@ -190,7 +187,6 @@ class MainActivity : AppCompatActivity() {
         getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).edit()
             .putString("nombre_$id", nombre.ifBlank { "Estación $id" })
             .putString("ip_$id", ip)
-            .putInt("puerto_hdmi_$id", puertoHdmi.coerceIn(1, 4))
             .putInt("tarifa_15_$id", t15)
             .putInt("tarifa_30_$id", t30)
             .putInt("tarifa_45_$id", t45)
@@ -223,6 +219,7 @@ class MainActivity : AppCompatActivity() {
         EstadoSala.segundos.remove(id)
         EstadoSala.esLibre.remove(id)
         tarjetasExpandidas.remove(id)
+        maxVolumenTv.remove(id)
 
         construirTarjetas()
         Toast.makeText(this, "Estación eliminada", Toast.LENGTH_SHORT).show()
@@ -367,15 +364,13 @@ class MainActivity : AppCompatActivity() {
                 tag = "card_$i"
             }
 
-            // 1. FILA COMPACTA PRINCIPAL (Se toca para desplegar/contraer)
+            // 1. FILA COMPACTA PRINCIPAL
             val headerCompacto = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = dp(44)
             }
 
-
-            // Punto de estado circular brillante
             val puntoEstado = View(this).apply {
                 background = crearFondoRedondeado("#EF4444", 10f)
                 layoutParams = LinearLayout.LayoutParams(dp(11), dp(11)).apply {
@@ -442,8 +437,8 @@ class MainActivity : AppCompatActivity() {
             }
 
             val txtIpDiscreta = TextView(this).apply {
-                text = "IP ${obtenerIp(i)} • HDMI ${obtenerPuertoHdmi(i)}"
-                textSize = 11.5f
+                text = "IP ${obtenerIp(i)}"
+                textSize = 12f
                 setTextColor(Color.parseColor("#64748B"))
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
@@ -502,7 +497,7 @@ class MainActivity : AppCompatActivity() {
             barraHerramientas.addView(btnCandado)
             barraHerramientas.addView(btnConfig)
 
-            // Cuadrícula 2x2 de tiempo (+15m / +30m arriba, +45m / +1h abajo)
+            // Cuadrícula 2x2 de tiempo
             val filaTiempos1 = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, 0, 0, dp(10))
@@ -627,7 +622,7 @@ class MainActivity : AppCompatActivity() {
             filaAcciones.addView(btnRuido)
             filaAcciones.addView(btnEnergiaUnico)
 
-            // Barra inferior de volumen: [🔇 Mute] + [Deslizador SeekBar]
+            // Barra inferior de volumen real (0 a 100%)
             val filaVolumen = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -641,31 +636,21 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener { enviarTeclaRapida(i, 164) }
             }
 
-            var progresoAnterior = 50
             val sliderVolumen = SeekBar(this).apply {
                 max = 100
                 progress = 50
+                tag = "vol_$i"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    progressTintList = ColorStateList.valueOf(Color.parseColor("#64748B"))
-                    thumbTintList = ColorStateList.valueOf(Color.parseColor("#94A3B8"))
+                    progressTintList = ColorStateList.valueOf(Color.parseColor("#38BDF8"))
+                    thumbTintList = ColorStateList.valueOf(Color.parseColor("#E2E8F0"))
                 }
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onStartTrackingTouch(seekBar: SeekBar?) {
-                        progresoAnterior = seekBar?.progress ?: 50
-                    }
-
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) {}
                     override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {}
-
                     override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                        val nuevo = seekBar?.progress ?: 50
-                        val delta = nuevo - progresoAnterior
-                        if (kotlin.math.abs(delta) >= 4) {
-                            val keycode = if (delta > 0) 24 else 25
-                            val pasos = (kotlin.math.abs(delta) / 10).coerceIn(1, 6)
-                            enviarPasosVolumen(i, keycode, pasos)
-                        }
+                        val porcentaje = seekBar?.progress ?: 50
+                        establecerVolumenPorcentaje(i, porcentaje)
                     }
                 })
             }
@@ -679,7 +664,7 @@ class MainActivity : AppCompatActivity() {
             panelDesplegable.addView(filaAcciones)
             panelDesplegable.addView(filaVolumen)
 
-            // Tocar la cabecera despliega o contrae la tarjeta
+            // Tocar la cabecera despliega o contrae la tarjeta y sincroniza el volumen actual
             headerCompacto.setOnClickListener {
                 val ahoraExpandida = if (tarjetasExpandidas.contains(i)) {
                     tarjetasExpandidas.remove(i)
@@ -690,12 +675,73 @@ class MainActivity : AppCompatActivity() {
                 }
                 panelDesplegable.visibility = if (ahoraExpandida) View.VISIBLE else View.GONE
                 txtFlecha.text = if (ahoraExpandida) "⌃" else "⌄"
+                if (ahoraExpandida) {
+                    sincronizarVolumenActualTv(i)
+                }
             }
 
             card.addView(headerCompacto)
             card.addView(panelDesplegable)
             contenedorTvs.addView(card)
             pintarTarjeta(i)
+            if (expandida) {
+                sincronizarVolumenActualTv(i)
+            }
+        }
+    }
+
+    // ==================== CONTROL DE VOLUMEN DIRECTO ====================
+
+    private fun sincronizarVolumenActualTv(id: Int) {
+        lifecycleScope.launch {
+            val ip = obtenerIp(id)
+            val cmd = "dumpsys audio | awk '/- STREAM_MUSIC:/,/- STREAM_/' | grep -E 'Current:|Max:' | head -n 4"
+            val salida = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true) ?: return@launch
+
+            val maxMatch = Regex("Max:\\s*(\\d+)").find(salida)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val curMatch = Regex("Current:.*?(\\d+)").find(salida)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+            if (maxMatch != null && maxMatch > 0) {
+                maxVolumenTv[id] = maxMatch
+                if (curMatch != null) {
+                    val porcentaje = ((curMatch.coerceIn(0, maxMatch) * 100f) / maxMatch).roundToInt()
+                    val slider = contenedorTvs.findViewWithTag<SeekBar>("vol_$id")
+                    slider?.progress = porcentaje
+                }
+            }
+        }
+    }
+
+    private fun establecerVolumenPorcentaje(id: Int, porcentaje: Int) {
+        lifecycleScope.launch {
+            val ip = obtenerIp(id)
+            val pct = porcentaje.coerceIn(0, 100)
+
+            // Si aún no conocemos el máximo del TV, lo consultamos primero junto al ajuste
+            var maxVol = maxVolumenTv[id] ?: 0
+            if (maxVol <= 0) {
+                val info = AdbManager.ejecutar(
+                    this@MainActivity,
+                    ip,
+                    "dumpsys audio | awk '/- STREAM_MUSIC:/,/- STREAM_/' | grep 'Max:' | head -n 1",
+                    esAccionManual = true
+                )
+                maxVol = Regex("Max:\\s*(\\d+)").find(info ?: "")?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 30
+                if (maxVol > 0) maxVolumenTv[id] = maxVol
+            }
+
+            val nivelReal = ((pct / 100f) * maxVol).roundToInt().coerceIn(0, maxVol)
+            val cmd = "cmd media_session volume --stream 3 --set $nivelReal 2>/dev/null || media volume --stream 3 --set $nivelReal 2>/dev/null"
+            val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
+
+            if (res != null) {
+                EstadoSala.online[id] = true
+                pintarTarjeta(id)
+            } else {
+                EstadoSala.online[id] = false
+                pintarTarjeta(id)
+                Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -1011,16 +1057,6 @@ class MainActivity : AppCompatActivity() {
             keyListener = DigitsKeyListener.getInstance("0123456789.")
         }
 
-        val lblHdmi = TextView(this).apply {
-            text = "Puerto HDMI de la consola (1 a 4):"
-            setTypeface(null, Typeface.BOLD)
-            setPadding(0, dp(12), 0, 0)
-        }
-        val inputHdmi = EditText(this).apply {
-            setText(if (esNueva) "1" else obtenerPuertoHdmi(id).toString())
-            inputType = InputType.TYPE_CLASS_NUMBER
-        }
-
         val lblTarifasTitulo = TextView(this).apply {
             text = "💰 Tarifas de esta estación (en pesos):"
             setTypeface(null, Typeface.BOLD)
@@ -1064,8 +1100,6 @@ class MainActivity : AppCompatActivity() {
         layout.addView(inputNombre)
         layout.addView(lblIp)
         layout.addView(inputIp)
-        layout.addView(lblHdmi)
-        layout.addView(inputHdmi)
         layout.addView(lblTarifasTitulo)
         layout.addView(lbl15)
         layout.addView(input15)
@@ -1085,7 +1119,6 @@ class MainActivity : AppCompatActivity() {
                 val t30 = input30.text.toString().trim().toIntOrNull() ?: obtenerTarifa30(id)
                 val t45 = input45.text.toString().trim().toIntOrNull() ?: obtenerTarifa45(id)
                 val t60 = input60.text.toString().trim().toIntOrNull() ?: obtenerTarifa60(id)
-                val puertoHdmi = (inputHdmi.text.toString().trim().toIntOrNull() ?: 1).coerceIn(1, 4)
 
                 if (esNueva) {
                     val actuales = EstadoSala.obtenerIdsEstaciones(this).toMutableList()
@@ -1100,8 +1133,7 @@ class MainActivity : AppCompatActivity() {
                     t15,
                     t30,
                     t45,
-                    t60,
-                    puertoHdmi
+                    t60
                 )
                 construirTarjetas()
                 sincronizarAhoraEnParalelo()
@@ -1138,22 +1170,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun enviarPasosVolumen(id: Int, keycode: Int, pasos: Int) {
-        lifecycleScope.launch {
-            val ip = obtenerIp(id)
-            val secuencia = List(pasos) { "input keyevent $keycode" }.joinToString(" && ")
-            val res = AdbManager.ejecutar(this@MainActivity, ip, secuencia, esAccionManual = true)
-            if (res != null) {
-                EstadoSala.online[id] = true
-                pintarTarjeta(id)
-            } else {
-                EstadoSala.online[id] = false
-                pintarTarjeta(id)
-                Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
     private fun enviarAvisoRuido(id: Int) {
         lifecycleScope.launch {
             val cmd = "am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion RUIDO 2>/dev/null"
@@ -1172,12 +1188,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun alternarEnergiaTv(id: Int) {
         if (EstadoSala.online[id] == true) {
-            AlertDialog.Builder(this)
-                .setTitle("Apagar ${obtenerNombre(id)}")
-                .setMessage("¿Deseas apagar el televisor y limpiar el temporizador de esta estación?")
-                .setPositiveButton("Apagar TV") { _, _ -> apagarTvAhora(id) }
-                .setNegativeButton("Cancelar", null)
-                .show()
+            apagarTvAhora(id)
         } else {
             encenderTv(id)
         }
@@ -1186,15 +1197,14 @@ class MainActivity : AppCompatActivity() {
     private fun encenderTv(id: Int) {
         lifecycleScope.launch {
             val ip = obtenerIp(id)
-            val puertoHdmi = obtenerPuertoHdmi(id)
             val cmd = "am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion PERMITIR 2>/dev/null; input keyevent 224"
             val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
             if (res != null) {
                 EstadoSala.online[id] = true
                 pintarTarjeta(id)
-                Toast.makeText(this@MainActivity, "Encendiendo ${obtenerNombre(id)} en HDMI $puertoHdmi...", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Encendiendo ${obtenerNombre(id)}...", Toast.LENGTH_SHORT).show()
                 delay(2200)
-                AdbManager.cambiarAHdmiUniversal(this@MainActivity, ip, puertoHdmi)
+                AdbManager.cambiarAHdmiUniversal(this@MainActivity, ip, 1)
             } else {
                 Toast.makeText(this@MainActivity, "TV en reposo profundo (usa el control físico)", Toast.LENGTH_SHORT).show()
             }
@@ -1296,7 +1306,6 @@ class MainActivity : AppCompatActivity() {
             val minsPrevios = obtenerMinutosAcumulados(id)
             val esGracia = esVentanaGracia(id)
 
-            // Caso 1: Estaba corriendo en Tiempo Libre o Ventana de Seguridad
             if (inicioLibre > 1700000000L && ahora >= inicioLibre) {
                 val segLibre = (ahora - inicioLibre).toInt()
                 val minCobroLibre = if (esGracia) 0 else redondearBloques15Min(segLibre)
@@ -1344,7 +1353,6 @@ class MainActivity : AppCompatActivity() {
                 return@launch
             }
 
-            // Caso 2: Sesión con temporizador normal
             if (minsPrevios > 0) {
                 val totalValor = calcularValorSesion(id, minsPrevios)
                 AlertDialog.Builder(this@MainActivity)
@@ -1459,7 +1467,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        // TV encendido / conectado: el botón único cambia a Apagar
         btnEnergia?.apply {
             text = "⏻\nApagar"
             background = crearFondoRedondeado("#2A181E", 14f, "#6E2E3A")
