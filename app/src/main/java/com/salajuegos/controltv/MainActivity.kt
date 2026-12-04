@@ -1,8 +1,8 @@
 package com.salajuegos.controltv
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -11,7 +11,6 @@ import android.os.Bundle
 import android.text.InputType
 import android.text.method.DigitsKeyListener
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.widget.*
 import androidx.appcompat.app.AlertDialog
@@ -33,14 +32,14 @@ class MainActivity : AppCompatActivity() {
         val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#090D16")) }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(20), dp(14), dp(32))
+            setPadding(dp(16), dp(22), dp(16), dp(36))
         }
 
-        // Cabecera superior con título y botón directo de Reportes
+        // Cabecera minimalista
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(16))
+            setPadding(0, 0, 0, dp(20))
         }
 
         val bloqueTitulo = LinearLayout(this).apply {
@@ -48,24 +47,19 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val titulo = TextView(this).apply {
-            text = "🎮 EjocGame's Timer"
-            textSize = 23f
+            text = "EjocGame's\nTimer"
+            textSize = 26f
+            setLineSpacing(0f, 0.95f)
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#38BDF8"))
-        }
-        val subtitulo = TextView(this).apply {
-            text = "Control de Pantallas y Tarifas"
-            textSize = 13f
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.WHITE)
         }
         bloqueTitulo.addView(titulo)
-        bloqueTitulo.addView(subtitulo)
 
-        val btnReportes = crearBotonGrande("📊 Reportes", "#1E293B", 13.5f, "#38BDF8").apply {
-            setTextColor(Color.parseColor("#38BDF8"))
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            minHeight = dp(42)
-            minimumHeight = dp(42)
+        val btnReportes = crearPillBoton("📊  Reportes", "#131C2E", 13.5f, "#26344D", 20f).apply {
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            minHeight = dp(40)
+            minimumHeight = dp(40)
             setOnClickListener { mostrarDialogoReportes() }
         }
 
@@ -76,8 +70,8 @@ class MainActivity : AppCompatActivity() {
         contenedorTvs = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(contenedorTvs)
 
-        val btnAgregarEstacion = crearBotonGrande("➕ Agregar Estación", "#1E293B", 15f, "#38BDF8").apply {
-            setTextColor(Color.parseColor("#38BDF8"))
+        val btnAgregarEstacion = crearPillBoton("+  Agregar Estación", "#111927", 14f, "#223047", 16f).apply {
+            setTextColor(Color.parseColor("#64748B"))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -122,20 +116,26 @@ class MainActivity : AppCompatActivity() {
             cornerRadius = radioDp * density
             setColor(Color.parseColor(colorHex))
             if (bordeHex != null) {
-                setStroke((1.5f * density).toInt(), Color.parseColor(bordeHex))
+                setStroke((1.2f * density).toInt().coerceAtLeast(1), Color.parseColor(bordeHex))
             }
         }
     }
 
-    private fun crearBotonGrande(texto: String, colorHex: String, textoSize: Float = 14f, bordeHex: String? = null): Button {
+    private fun crearPillBoton(
+        texto: String,
+        colorHex: String,
+        textoSize: Float = 14f,
+        bordeHex: String? = "#3B4A63",
+        radioDp: Float = 24f
+    ): Button {
         return Button(this).apply {
             text = texto
             textSize = textoSize
             isAllCaps = false
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = crearFondoRedondeado(colorHex, 10f, bordeHex)
-            setPadding(dp(2), dp(12), dp(2), dp(12))
+            background = crearFondoRedondeado(colorHex, radioDp, bordeHex)
+            setPadding(dp(6), dp(10), dp(6), dp(10))
             minHeight = dp(46)
             minimumHeight = dp(46)
             minWidth = 0
@@ -227,6 +227,7 @@ class MainActivity : AppCompatActivity() {
         construirTarjetas()
         Toast.makeText(this, "Estación eliminada", Toast.LENGTH_SHORT).show()
     }
+
     private fun calcularValorSesion(id: Int, totalMinutos: Int): Int {
         if (totalMinutos <= 0) return 0
         val p15 = obtenerTarifa15(id)
@@ -269,8 +270,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun estaBloqueada(id: Int): Boolean {
-        val prefs = getSharedPreferences("sala_tvs", Context.MODE_PRIVATE)
-        return prefs.getBoolean("bloqueada_$id", false)
+        return getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getBoolean("bloqueada_$id", false)
     }
 
     private fun esVentanaGracia(id: Int): Boolean {
@@ -284,8 +284,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun obtenerMinutosAcumulados(id: Int): Int {
-        val prefs = getSharedPreferences("sala_tvs", Context.MODE_PRIVATE)
-        return prefs.getInt("mins_acumulados_$id", 0)
+        return getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getInt("mins_acumulados_$id", 0)
     }
 
     private fun sumarMinutosAcumulados(id: Int, mins: Int) {
@@ -312,13 +311,20 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     }
 
-    private fun crearBotonTiempoProtegido(id: Int, mins: Int, etiqueta: String, colorHex: String, bloqueada: Boolean): Button {
-        val colorActivo = if (bloqueada) "#1E293B" else colorHex
-        return crearBotonGrande(etiqueta, colorActivo, 13.5f, if (bloqueada) "#334155" else null).apply {
-            alpha = if (bloqueada) 0.45f else 1.0f
+    private fun crearBotonTiempoMinimal(id: Int, mins: Int, etiqueta: String, bloqueada: Boolean): Button {
+        return crearPillBoton(
+            etiqueta,
+            if (bloqueada) "#131B2B" else "#334155",
+            17f,
+            if (bloqueada) "#1E293B" else "#52637D",
+            26f
+        ).apply {
+            alpha = if (bloqueada) 0.4f else 1.0f
+            minHeight = dp(52)
+            minimumHeight = dp(52)
             setOnClickListener {
                 if (estaBloqueada(id)) {
-                    Toast.makeText(this@MainActivity, "🔒 Estación bloqueada. Toca el candado para editar tiempo.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "🔒 Estación bloqueada.", Toast.LENGTH_SHORT).show()
                 } else {
                     sumarTiempoTv(id, mins)
                 }
@@ -333,10 +339,10 @@ class MainActivity : AppCompatActivity() {
         if (ids.isEmpty()) {
             val vacio = TextView(this).apply {
                 text = "No hay estaciones configuradas.\nToca '+ Agregar Estación' para crear la primera."
-                textSize = 15f
-                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 14.5f
+                setTextColor(Color.parseColor("#64748B"))
                 gravity = Gravity.CENTER
-                setPadding(dp(16), dp(32), dp(16), dp(32))
+                setPadding(dp(16), dp(36), dp(16), dp(36))
             }
             contenedorTvs.addView(vacio)
             return
@@ -344,174 +350,234 @@ class MainActivity : AppCompatActivity() {
 
         for (i in ids) {
             val bloqueada = estaBloqueada(i)
-            val estaOnline = EstadoSala.online[i] == true
             val expandida = tarjetasExpandidas.contains(i)
 
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 background = crearFondoRedondeado(
-                    if (bloqueada) "#1C1926" else "#162032",
-                    18f,
-                    if (bloqueada) "#F59E0B" else "#26354D"
+                    if (bloqueada) "#181624" else "#121A2A",
+                    20f,
+                    if (bloqueada) "#B45309" else "#233047"
                 )
-                setPadding(dp(14), dp(16), dp(14), dp(16))
+                setPadding(dp(16), dp(14), dp(16), dp(14))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(0, 0, 0, dp(20)) }
+                ).apply { setMargins(0, 0, 0, dp(12)) }
                 tag = "card_$i"
             }
 
-            // 1. CABECERA SUPERIOR: Nombre/IP | 💰 Cerrar | Candado | Config
-            val header = LinearLayout(this).apply {
+            // 1. FILA COMPACTA PRINCIPAL (Se toca para desplegar/contraer)
+            val headerCompacto = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
+                minHeight = dp(44)
             }
-            val bloqueInfo = LinearLayout(this).apply {
+
+            // Punto de estado circular brillante
+            val puntoEstado = View(this).apply {
+                background = crearFondoRedondeado("#EF4444", 10f)
+                layoutParams = LinearLayout.LayoutParams(dp(11), dp(11)).apply {
+                    setMargins(0, 0, dp(12), 0)
+                }
+                tag = "dot_$i"
+            }
+
+            val colNombre = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
             val txtNombre = TextView(this).apply {
-                text = if (estaOnline) "🟢 ${obtenerNombre(i)}" else "🔴 ${obtenerNombre(i)}"
-                textSize = 18f
+                text = obtenerNombre(i)
+                textSize = 17f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 tag = "titulo_$i"
             }
-            val txtSubIp = TextView(this).apply {
-                text = "IP: ${obtenerIp(i)}"
+            val txtSubEstado = TextView(this).apply {
+                text = "Apagado"
                 textSize = 12.5f
-                setTextColor(Color.parseColor("#94A3B8"))
+                setTextColor(Color.parseColor("#64748B"))
                 tag = "subip_$i"
             }
-            bloqueInfo.addView(txtNombre)
-            bloqueInfo.addView(txtSubIp)
+            colNombre.addView(txtNombre)
+            colNombre.addView(txtSubEstado)
 
-            val btnCerrarTiempo = crearBotonGrande(
-                "💰 Cerrar",
-                if (bloqueada) "#1E293B" else "#059669",
-                13f,
-                if (bloqueada) "#334155" else "#10B981"
+            val txtReloj = TextView(this).apply {
+                text = "00:00:00"
+                textSize = 23f
+                setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+                setTextColor(Color.parseColor("#64748B"))
+                setPadding(dp(8), 0, dp(10), 0)
+                tag = "reloj_$i"
+            }
+
+            val txtFlecha = TextView(this).apply {
+                text = if (expandida) "⌃" else "⌄"
+                textSize = 20f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#94A3B8"))
+                tag = "flecha_$i"
+            }
+
+            headerCompacto.addView(puntoEstado)
+            headerCompacto.addView(colNombre)
+            headerCompacto.addView(txtReloj)
+            headerCompacto.addView(txtFlecha)
+
+            // 2. PANEL DESPLEGABLE MINIMALISTA
+            val panelDesplegable = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = if (expandida) View.VISIBLE else View.GONE
+                setPadding(0, dp(14), 0, dp(2))
+                tag = "extra_$i"
+            }
+
+            // Barra discreta superior: [IP] | [⏹ Quitar] [🔒 Candado] [⚙️ Config]
+            val barraHerramientas = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 0, 0, dp(12))
+            }
+
+            val txtIpDiscreta = TextView(this).apply {
+                text = "IP ${obtenerIp(i)} • HDMI ${obtenerPuertoHdmi(i)}"
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#64748B"))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+
+            val btnQuitar = crearPillBoton(
+                "⏹ Quitar",
+                if (bloqueada) "#131B2B" else "#1E293B",
+                12f,
+                "#334155",
+                12f
             ).apply {
-                alpha = if (bloqueada) 0.45f else 1.0f
-                setPadding(dp(10), dp(8), dp(10), dp(8))
-                minHeight = dp(42)
-                minimumHeight = dp(42)
+                alpha = if (bloqueada) 0.4f else 1.0f
+                setTextColor(Color.parseColor("#CBD5E1"))
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                minHeight = dp(34)
+                minimumHeight = dp(34)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(dp(6), 0, dp(6), 0) }
+                ).apply { setMargins(0, 0, dp(6), 0) }
                 setOnClickListener {
                     if (estaBloqueada(i)) {
-                        Toast.makeText(this@MainActivity, "🔒 Desbloquea la estación para cerrar tiempo.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@MainActivity, "🔒 Estación bloqueada.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        quitarTimerTv(i)
+                    }
+                }
+            }
+
+            val btnCandado = crearPillBoton(
+                if (bloqueada) "🔒" else "🔓",
+                if (bloqueada) "#78350F" else "#1E293B",
+                13f,
+                if (bloqueada) "#F59E0B" else "#334155",
+                12f
+            ).apply {
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                minHeight = dp(34)
+                minimumHeight = dp(34)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(0, 0, dp(6), 0) }
+                setOnClickListener { alternarBloqueo(i) }
+            }
+
+            val btnConfig = crearPillBoton("⚙️", "#1E293B", 13f, "#334155", 12f).apply {
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                minHeight = dp(34)
+                minimumHeight = dp(34)
+                setOnClickListener { mostrarDialogoConfig(i, esNueva = false) }
+            }
+
+            barraHerramientas.addView(txtIpDiscreta)
+            barraHerramientas.addView(btnQuitar)
+            barraHerramientas.addView(btnCandado)
+            barraHerramientas.addView(btnConfig)
+
+            // Cuadrícula 2x2 de tiempo (+15m / +30m arriba, +45m / +1h abajo)
+            val filaTiempos1 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, dp(10))
+            }
+            val btn15 = crearBotonTiempoMinimal(i, 15, "+15m", bloqueada).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(0, 0, dp(6), 0)
+                }
+            }
+            val btn30 = crearBotonTiempoMinimal(i, 30, "+30m", bloqueada).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(6), 0, 0, 0)
+                }
+            }
+            filaTiempos1.addView(btn15)
+            filaTiempos1.addView(btn30)
+
+            val filaTiempos2 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, dp(14))
+            }
+            val btn45 = crearBotonTiempoMinimal(i, 45, "+45m", bloqueada).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(0, 0, dp(6), 0)
+                }
+            }
+            val btn60 = crearBotonTiempoMinimal(i, 60, "+1h", bloqueada).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(6), 0, 0, 0)
+                }
+            }
+            filaTiempos2.addView(btn45)
+            filaTiempos2.addView(btn60)
+
+            // Fila de 4 tarjetas cuadradas: [✕ Cerrar] [🕒 Tiempo Libre] [🔇 Aviso Ruido] [⏻ Encender/Apagar]
+            val filaAcciones = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, dp(14))
+            }
+
+            val btnCerrar = crearPillBoton(
+                "✕\nCerrar",
+                if (bloqueada) "#1A151B" else "#2B1920",
+                12f,
+                if (bloqueada) "#2D2228" else "#6E2E3A",
+                14f
+            ).apply {
+                alpha = if (bloqueada) 0.45f else 1.0f
+                setTextColor(Color.parseColor("#FDA4AF"))
+                minHeight = dp(64)
+                minimumHeight = dp(64)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(0, 0, dp(4), 0)
+                }
+                setOnClickListener {
+                    if (estaBloqueada(i)) {
+                        Toast.makeText(this@MainActivity, "🔒 Estación bloqueada.", Toast.LENGTH_SHORT).show()
                     } else {
                         cerrarSesionCompleta(i)
                     }
                 }
             }
 
-            val btnCandado = crearBotonGrande(
-                if (bloqueada) "🔒" else "🔓",
-                if (bloqueada) "#B45309" else "#1E293B",
-                16f,
-                if (bloqueada) "#F59E0B" else "#475569"
-            ).apply {
-                setPadding(dp(14), dp(8), dp(14), dp(8))
-                minHeight = dp(42)
-                minimumHeight = dp(42)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(0, 0, dp(8), 0) }
-                setOnClickListener { alternarBloqueo(i) }
-            }
-
-            val btnConfig = crearBotonGrande("⚙️", "#334155", 15f).apply {
-                setPadding(dp(14), dp(8), dp(14), dp(8))
-                minHeight = dp(42)
-                minimumHeight = dp(42)
-                setOnClickListener { mostrarDialogoConfig(i, esNueva = false) }
-            }
-            header.addView(bloqueInfo)
-            header.addView(btnCerrarTiempo)
-            header.addView(btnCandado)
-            header.addView(btnConfig)
-
-            // 2. RELOJ PRINCIPAL
-            val txtReloj = TextView(this).apply {
-                text = "--:--:--"
-                textSize = 40f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.parseColor("#94A3B8"))
-                gravity = Gravity.CENTER
-                setPadding(0, dp(12), 0, dp(14))
-                tag = "reloj_$i"
-            }
-
-           // 3. FILA PRINCIPAL DE TIEMPOS: [⏹ Quitar Tiempo] + [+15m] [+30m] [+45m] [+1h]
-            val filaTiempos = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-
-            val btnQuitarPrincipal = crearBotonGrande(
-                "⏹ Quitar Tiempo",
-                if (bloqueada) "#1E293B" else "#475569",
-                12.5f,
-                if (bloqueada) "#334155" else "#64748B"
+            val btnLibre = crearPillBoton(
+                "🕒\nTiempo Libre",
+                if (bloqueada) "#131B2B" else "#1D283A",
+                11.5f,
+                "#33445E",
+                14f
             ).apply {
                 alpha = if (bloqueada) 0.45f else 1.0f
-                maxLines = 1
-                isSingleLine = true
-                setPadding(dp(8), dp(12), dp(8), dp(12))
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.55f).apply {
-                    setMargins(0, 0, dp(4), dp(12))
-                }
-                setOnClickListener {
-                    if (estaBloqueada(i)) {
-                        Toast.makeText(this@MainActivity, "🔒 Desbloquea la estación para quitar el tiempo.", Toast.LENGTH_SHORT).show()
-                    } else {
-                        quitarTimerTv(i)
-                    }
-                }
-            }
-            filaTiempos.addView(btnQuitarPrincipal)
-
-            listOf(
-                Triple(15, "+15m", "#0284C7"),
-                Triple(30, "+30m", "#0284C7"),
-                Triple(45, "+45m", "#0369A1"),
-                Triple(60, "+1h", "#2563EB")
-            ).forEachIndexed { idx, (mins, etiqueta, color) ->
-                val btn = crearBotonTiempoProtegido(i, mins, etiqueta, color, bloqueada).apply {
-                    textSize = 12.5f
-                    maxLines = 1
-                    isSingleLine = true
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        setMargins(dp(3), 0, if (idx == 3) 0 else dp(3), dp(12))
-                    }
-                }
-                filaTiempos.addView(btn)
-            }
-
-            // 4. PANEL DESPLEGABLE (Limpio: sin botones viejos de Cerrar ni Quitar)
-            val panelExtra = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                visibility = if (expandida) View.VISIBLE else View.GONE
-                setPadding(0, dp(4), 0, dp(10))
-                tag = "extra_$i"
-            }
-
-            val filaSesionExtra = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val btnIniciarLibre = crearBotonGrande(
-                "⏱️ Tiempo Libre",
-                if (bloqueada) "#1E293B" else "#0E7490",
-                13f,
-                if (bloqueada) "#334155" else null
-            ).apply {
-                alpha = if (bloqueada) 0.45f else 1.0f
+                setTextColor(Color.parseColor("#E2E8F0"))
+                minHeight = dp(64)
+                minimumHeight = dp(64)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(0, 0, dp(4), dp(10))
+                    setMargins(dp(4), 0, dp(4), 0)
                 }
                 setOnClickListener {
                     if (estaBloqueada(i)) {
@@ -521,88 +587,109 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            val btn1m = crearBotonTiempoProtegido(i, 1, "+1m Prueba", "#D97706", bloqueada).apply {
-                textSize = 13f
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(dp(4), 0, 0, dp(10))
-                }
-            }
-            filaSesionExtra.addView(btnIniciarLibre)
-            filaSesionExtra.addView(btn1m)
 
-            val filaAudio = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val btnVolDown = crearBotonGrande("🔉 Vol -", "#1E293B", 13.5f, "#334155").apply {
+            val btnRuido = crearPillBoton(
+                "🔇\nAviso Ruido",
+                "#1D283A",
+                11.5f,
+                "#33445E",
+                14f
+            ).apply {
+                setTextColor(Color.parseColor("#E2E8F0"))
+                minHeight = dp(64)
+                minimumHeight = dp(64)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(0, 0, dp(4), dp(10))
+                    setMargins(dp(4), 0, dp(4), 0)
                 }
-            }
-            configurarBotonVolumenContinuo(btnVolDown, i, 25)
-
-            val btnMute = crearBotonGrande("🔇 Mute", "#1E293B", 13.5f, "#334155").apply {
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(dp(4), 0, dp(4), dp(10))
-                }
-                setOnClickListener { enviarTeclaRapida(i, 164) }
+                setOnClickListener { enviarAvisoRuido(i) }
             }
 
-            val btnVolUp = crearBotonGrande("🔊 Vol +", "#1E293B", 13.5f, "#334155").apply {
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(dp(4), 0, 0, dp(10))
-                }
-            }
-            configurarBotonVolumenContinuo(btnVolUp, i, 24)
-
-            filaAudio.addView(btnVolDown)
-            filaAudio.addView(btnMute)
-            filaAudio.addView(btnVolUp)
-
-            val filaEnergia = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val btnEncender = crearBotonGrande("⚡ Encender", "#16A34A", 13.5f).apply {
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(0, 0, dp(4), 0)
-                }
-                setOnClickListener { encenderTv(i) }
-            }
-            val btnApagar = crearBotonGrande("🛑 Apagar", "#DC2626", 13.5f).apply {
+            val btnEnergiaUnico = crearPillBoton(
+                "⏻\nEncender",
+                "#1D283A",
+                11.5f,
+                "#33445E",
+                14f
+            ).apply {
+                setTextColor(Color.parseColor("#E2E8F0"))
+                minHeight = dp(64)
+                minimumHeight = dp(64)
+                tag = "energia_$i"
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     setMargins(dp(4), 0, 0, 0)
                 }
-                setOnClickListener { apagarTvAhora(i) }
+                setOnClickListener { alternarEnergiaTv(i) }
             }
-            filaEnergia.addView(btnEncender)
-            filaEnergia.addView(btnApagar)
 
-            panelExtra.addView(filaSesionExtra)
-            panelExtra.addView(filaAudio)
-            panelExtra.addView(filaEnergia)
+            filaAcciones.addView(btnCerrar)
+            filaAcciones.addView(btnLibre)
+            filaAcciones.addView(btnRuido)
+            filaAcciones.addView(btnEnergiaUnico)
 
-            val btnToggle = crearBotonGrande(
-                if (expandida) "▲ Ocultar controles" else "▼ Más controles (Libre / Audio / Encender / Apagar)",
-                "#1E293B",
-                12.5f,
-                "#334155"
-            ).apply {
-                setTextColor(Color.parseColor("#CBD5E1"))
-                minHeight = dp(42)
-                minimumHeight = dp(42)
-                setOnClickListener {
-                    val ahoraExpandida = if (tarjetasExpandidas.contains(i)) {
-                        tarjetasExpandidas.remove(i)
-                        false
-                    } else {
-                        tarjetasExpandidas.add(i)
-                        true
+            // Barra inferior de volumen: [🔇 Mute] + [Deslizador SeekBar]
+            val filaVolumen = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(2), dp(2), dp(2), dp(2))
+            }
+
+            val btnMuteIcono = TextView(this).apply {
+                text = "🔊"
+                textSize = 18f
+                setPadding(dp(4), dp(4), dp(10), dp(4))
+                setOnClickListener { enviarTeclaRapida(i, 164) }
+            }
+
+            var progresoAnterior = 50
+            val sliderVolumen = SeekBar(this).apply {
+                max = 100
+                progress = 50
+                progressTintList = ColorStateList.valueOf(Color.parseColor("#64748B"))
+                thumbTintList = ColorStateList.valueOf(Color.parseColor("#94A3B8"))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                        progresoAnterior = seekBar?.progress ?: 50
                     }
-                    panelExtra.visibility = if (ahoraExpandida) View.VISIBLE else View.GONE
-                    text = if (ahoraExpandida) "▲ Ocultar controles" else "▼ Más controles (Libre / Audio / Encender / Apagar)"
-                }
+
+                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {}
+
+                    override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                        val nuevo = seekBar?.progress ?: 50
+                        val delta = nuevo - progresoAnterior
+                        if (kotlin.math.abs(delta) >= 4) {
+                            val keycode = if (delta > 0) 24 else 25
+                            val pasos = (kotlin.math.abs(delta) / 10).coerceIn(1, 6)
+                            enviarPasosVolumen(i, keycode, pasos)
+                        }
+                    }
+                })
             }
 
-            card.addView(header)
-            card.addView(txtReloj)
-            card.addView(filaTiempos)
-            card.addView(panelExtra)
-            card.addView(btnToggle)
+            filaVolumen.addView(btnMuteIcono)
+            filaVolumen.addView(sliderVolumen)
+
+            panelDesplegable.addView(barraHerramientas)
+            panelDesplegable.addView(filaTiempos1)
+            panelDesplegable.addView(filaTiempos2)
+            panelDesplegable.addView(filaAcciones)
+            panelDesplegable.addView(filaVolumen)
+
+            // Tocar la cabecera despliega o contrae la tarjeta
+            headerCompacto.setOnClickListener {
+                val ahoraExpandida = if (tarjetasExpandidas.contains(i)) {
+                    tarjetasExpandidas.remove(i)
+                    false
+                } else {
+                    tarjetasExpandidas.add(i)
+                    true
+                }
+                panelDesplegable.visibility = if (ahoraExpandida) View.VISIBLE else View.GONE
+                txtFlecha.text = if (ahoraExpandida) "⌃" else "⌄"
+            }
+
+            card.addView(headerCompacto)
+            card.addView(panelDesplegable)
             contenedorTvs.addView(card)
             pintarTarjeta(i)
         }
@@ -777,7 +864,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             if (registros.isNotEmpty()) {
-                val btnCompartirOpcional = crearBotonGrande("📤 Compartir Resumen (Opcional)", "#1E293B", 13f, "#475569").apply {
+                val btnCompartirOpcional = crearPillBoton("📤 Compartir Resumen (Opcional)", "#1E293B", 13f, "#475569", 10f).apply {
                     setTextColor(Color.parseColor("#CBD5E1"))
                     minHeight = dp(40)
                     minimumHeight = dp(40)
@@ -799,7 +886,7 @@ class MainActivity : AppCompatActivity() {
             "MES_ACTUAL" to "Este Mes",
             "MES_ANTERIOR" to "Mes Ant."
         ).forEachIndexed { idx, (clave, etiqueta) ->
-            val btn = crearBotonGrande(etiqueta, "#1E293B", 12.5f, "#334155").apply {
+            val btn = crearPillBoton(etiqueta, "#1E293B", 12.5f, "#334155", 8f).apply {
                 minHeight = dp(38)
                 minimumHeight = dp(38)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -1047,56 +1134,48 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun configurarBotonVolumenContinuo(boton: Button, id: Int, keycode: Int) {
-        var jobRepeticion: Job? = null
-        boton.setOnTouchListener { v, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    v.isPressed = true
-                    jobRepeticion?.cancel()
-                    jobRepeticion = lifecycleScope.launch {
-                        val ip = obtenerIp(id)
-                        // 1. Primer pulso inmediato al tocar
-                        val resInicial = AdbManager.ejecutar(this@MainActivity, ip, "input keyevent $keycode", esAccionManual = true)
-                        if (resInicial != null) {
-                            EstadoSala.online[id] = true
-                        } else {
-                            EstadoSala.online[id] = false
-                            pintarTarjeta(id)
-                            Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
-                            return@launch
-                        }
-
-                        // Pausa breve para distinguir toque único de pulsación sostenida
-                        delay(280L)
-
-                        // 2. Bucle incremental: espera cada respuesta ADB antes de enviar la siguiente
-                        // y reduce la pausa progresivamente cuanto más tiempo se mantenga pulsado
-                        var pasos = 0
-                        while (isActive) {
-                            val ok = AdbManager.ejecutar(this@MainActivity, ip, "input keyevent $keycode", esAccionManual = true)
-                            if (ok == null || !isActive) break
-                            pasos++
-                            val pausaIncremental = when {
-                                pasos < 3 -> 220L
-                                pasos < 7 -> 140L
-                                else -> 80L
-                            }
-                            delay(pausaIncremental)
-                        }
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP,
-                MotionEvent.ACTION_CANCEL -> {
-                    v.isPressed = false
-                    jobRepeticion?.cancel()
-                    jobRepeticion = null
-                    true
-                }
-                else -> false
+    private fun enviarPasosVolumen(id: Int, keycode: Int, pasos: Int) {
+        lifecycleScope.launch {
+            val ip = obtenerIp(id)
+            val secuencia = List(pasos) { "input keyevent $keycode" }.joinToString(" && ")
+            val res = AdbManager.ejecutar(this@MainActivity, ip, secuencia, esAccionManual = true)
+            if (res != null) {
+                EstadoSala.online[id] = true
+                pintarTarjeta(id)
+            } else {
+                EstadoSala.online[id] = false
+                pintarTarjeta(id)
+                Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
             }
+        }
+    }
+
+    private fun enviarAvisoRuido(id: Int) {
+        lifecycleScope.launch {
+            val cmd = "am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion RUIDO 2>/dev/null"
+            val res = AdbManager.ejecutar(this@MainActivity, obtenerIp(id), cmd, esAccionManual = true)
+            if (res != null) {
+                EstadoSala.online[id] = true
+                pintarTarjeta(id)
+                Toast.makeText(this@MainActivity, "🔇 Aviso de ruido enviado a ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
+            } else {
+                EstadoSala.online[id] = false
+                pintarTarjeta(id)
+                Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun alternarEnergiaTv(id: Int) {
+        if (EstadoSala.online[id] == true) {
+            AlertDialog.Builder(this)
+                .setTitle("Apagar ${obtenerNombre(id)}")
+                .setMessage("¿Deseas apagar el televisor y limpiar el temporizador de esta estación?")
+                .setPositiveButton("Apagar TV") { _, _ -> apagarTvAhora(id) }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        } else {
+            encenderTv(id)
         }
     }
 
@@ -1160,7 +1239,7 @@ class MainActivity : AppCompatActivity() {
             val cmd = "rm -f /sdcard/Download/sala_fin.txt /sdcard/Download/sala_pid.txt /sdcard/Download/sala_libre.txt; am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion CLEAR 2>/dev/null; input keyevent 26"
             val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
             if (res != null) {
-                EstadoSala.online[id] = true
+                EstadoSala.online[id] = false
                 EstadoSala.esLibre[id] = false
                 EstadoSala.segundos[id] = 0
                 limpiarMinutosAcumulados(id)
@@ -1350,21 +1429,37 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun pintarTarjeta(id: Int) {
-        val ip = obtenerIp(id)
         val nombre = obtenerNombre(id)
         val bloqueada = estaBloqueada(id)
         val acum = obtenerMinutosAcumulados(id)
         val esGracia = esVentanaGracia(id)
+
+        val puntoEstado = contenedorTvs.findViewWithTag<View>("dot_$id")
         val txtReloj = contenedorTvs.findViewWithTag<TextView>("reloj_$id") ?: return
         val txtTitulo = contenedorTvs.findViewWithTag<TextView>("titulo_$id") ?: return
-        val txtSubIp = contenedorTvs.findViewWithTag<TextView>("subip_$id")
+        val txtSubEstado = contenedorTvs.findViewWithTag<TextView>("subip_$id")
+        val btnEnergia = contenedorTvs.findViewWithTag<Button>("energia_$id")
+
+        txtTitulo.text = nombre
 
         if (EstadoSala.online[id] != true) {
-            txtTitulo.text = "🔴 $nombre"
-            txtSubIp?.text = if (bloqueada) "IP: $ip • 🔒 Bloqueada" else "IP: $ip"
-            txtReloj.text = "--:--:--"
-            txtReloj.setTextColor(Color.parseColor("#EF4444"))
+            puntoEstado?.background = crearFondoRedondeado("#EF4444", 10f)
+            txtSubEstado?.text = if (bloqueada) "Apagado • 🔒 Bloqueada" else "Apagado"
+            txtReloj.text = "00:00:00"
+            txtReloj.setTextColor(Color.parseColor("#64748B"))
+            btnEnergia?.apply {
+                text = "⏻\nEncender"
+                background = crearFondoRedondeado("#1D283A", 14f, "#33445E")
+                setTextColor(Color.parseColor("#E2E8F0"))
+            }
             return
+        }
+
+        // TV encendido / conectado: el botón único cambia a Apagar
+        btnEnergia?.apply {
+            text = "⏻\nApagar"
+            background = crearFondoRedondeado("#2A181E", 14f, "#6E2E3A")
+            setTextColor(Color.parseColor("#FDA4AF"))
         }
 
         val seg = EstadoSala.segundos[id] ?: 0
@@ -1376,37 +1471,44 @@ class MainActivity : AppCompatActivity() {
         if (EstadoSala.esLibre[id] == true) {
             if (esGracia) {
                 val valorPrevio = calcularValorSesion(id, acum)
-                val infoPrevio = if (acum > 0) "${formatearEnHoras(acum)} (${formatearMoneda(valorPrevio)})" else "Sin cobro previo"
-                txtTitulo.text = "🛡️ $nombre (ESPERA)"
-                txtSubIp?.text = if (bloqueada) "🔒 Espera • $infoPrevio" else "Ventana seguridad • $infoPrevio"
+                val infoPrevio = if (acum > 0) "${formatearEnHoras(acum)} (${formatearMoneda(valorPrevio)})" else "En espera"
+                puntoEstado?.background = crearFondoRedondeado("#F59E0B", 10f)
+                txtSubEstado?.text = if (bloqueada) "🔒 $infoPrevio" else infoPrevio
                 txtReloj.setTextColor(Color.parseColor("#F59E0B"))
             } else {
                 val minCobro = redondearBloques15Min(seg)
                 val totalEstMins = acum + minCobro
                 val valorEst = calcularValorSesion(id, totalEstMins)
-                txtTitulo.text = "⏱️ $nombre (LIBRE)"
-                txtSubIp?.text = if (bloqueada) {
-                    "🔒 Libre: ${formatearEnHoras(totalEstMins)} (${formatearMoneda(valorEst)})"
+                puntoEstado?.background = crearFondoRedondeado("#38BDF8", 10f)
+                txtSubEstado?.text = if (bloqueada) {
+                    "🔒 Libre • ${formatearEnHoras(totalEstMins)} (${formatearMoneda(valorEst)})"
                 } else {
-                    "Libre: ${formatearEnHoras(totalEstMins)} • ${formatearMoneda(valorEst)}"
+                    "Tiempo libre • ${formatearEnHoras(totalEstMins)} (${formatearMoneda(valorEst)})"
                 }
                 txtReloj.setTextColor(Color.parseColor("#38BDF8"))
             }
         } else {
-            txtTitulo.text = "🟢 $nombre"
             val infoAcum = if (acum > 0) {
-                " • ${formatearEnHoras(acum)} (${formatearMoneda(calcularValorSesion(id, acum))})"
+                "${formatearEnHoras(acum)} (${formatearMoneda(calcularValorSesion(id, acum))})"
             } else {
-                ""
+                "En línea"
             }
-            txtSubIp?.text = if (bloqueada) "IP: $ip • 🔒 Bloqueada$infoAcum" else "IP: $ip$infoAcum"
-            txtReloj.setTextColor(
-                when {
-                    seg == 0 -> Color.parseColor("#94A3B8")
-                    seg <= 120 -> Color.parseColor("#F59E0B")
-                    else -> Color.parseColor("#22C55E")
+            txtSubEstado?.text = if (bloqueada) "🔒 $infoAcum" else infoAcum
+
+            when {
+                seg == 0 -> {
+                    puntoEstado?.background = crearFondoRedondeado("#22C55E", 10f)
+                    txtReloj.setTextColor(Color.parseColor("#94A3B8"))
                 }
-            )
+                seg <= 120 -> {
+                    puntoEstado?.background = crearFondoRedondeado("#F59E0B", 10f)
+                    txtReloj.setTextColor(Color.parseColor("#F59E0B"))
+                }
+                else -> {
+                    puntoEstado?.background = crearFondoRedondeado("#22C55E", 10f)
+                    txtReloj.setTextColor(Color.parseColor("#4ADE80"))
+                }
+            }
         }
     }
 
