@@ -27,6 +27,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var contenedorTvs: LinearLayout
     private val tarjetasExpandidas = HashSet<Int>()
     private val maxVolumenTv = HashMap<Int, Int>()
+    private val estadoMuteTv = HashMap<Int, Boolean>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -220,6 +221,7 @@ class MainActivity : AppCompatActivity() {
         EstadoSala.esLibre.remove(id)
         tarjetasExpandidas.remove(id)
         maxVolumenTv.remove(id)
+        estadoMuteTv.remove(id)
 
         construirTarjetas()
         Toast.makeText(this, "Estación eliminada", Toast.LENGTH_SHORT).show()
@@ -622,18 +624,30 @@ class MainActivity : AppCompatActivity() {
             filaAcciones.addView(btnRuido)
             filaAcciones.addView(btnEnergiaUnico)
 
-            // Barra inferior de volumen real (0 a 100%)
+            // Barra inferior de volumen: [Botón Mute con estado visual] + [Deslizador SeekBar]
             val filaVolumen = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(2), dp(2), dp(2), dp(2))
             }
 
+            val estaMuteado = estadoMuteTv[i] == true
             val btnMuteIcono = TextView(this).apply {
-                text = "🔊"
-                textSize = 18f
-                setPadding(dp(4), dp(4), dp(10), dp(4))
-                setOnClickListener { enviarTeclaRapida(i, 164) }
+                text = if (estaMuteado) "🔇" else "🔊"
+                textSize = 17f
+                gravity = Gravity.CENTER
+                background = crearFondoRedondeado(
+                    if (estaMuteado) "#451A1E" else "#1E293B",
+                    10f,
+                    if (estaMuteado) "#EF4444" else "#334155"
+                )
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                tag = "mute_$i"
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(0, 0, dp(10), 0) }
+                setOnClickListener { alternarMuteTv(i) }
             }
 
             val sliderVolumen = SeekBar(this).apply {
@@ -689,13 +703,48 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== CONTROL DE VOLUMEN DIRECTO ====================
+    // ==================== CONTROL DE VOLUMEN Y MUTE ====================
+
+    private fun actualizarEstiloBotonMute(id: Int, muteado: Boolean) {
+        estadoMuteTv[id] = muteado
+        val btnMute = contenedorTvs.findViewWithTag<TextView>("mute_$id") ?: return
+        btnMute.text = if (muteado) "🔇" else "🔊"
+        btnMute.background = crearFondoRedondeado(
+            if (muteado) "#451A1E" else "#1E293B",
+            10f,
+            if (muteado) "#EF4444" else "#334155"
+        )
+    }
+
+    private fun alternarMuteTv(id: Int) {
+        lifecycleScope.launch {
+            val ip = obtenerIp(id)
+            val nuevoMute = !(estadoMuteTv[id] ?: false)
+            val ajusteCmd = if (nuevoMute) "mute" else "unmute"
+            val cmd = "cmd media_session volume --stream 3 --adj $ajusteCmd 2>/dev/null; input keyevent 164"
+            val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
+            if (res != null) {
+                EstadoSala.online[id] = true
+                actualizarEstiloBotonMute(id, nuevoMute)
+                pintarTarjeta(id)
+            } else {
+                EstadoSala.online[id] = false
+                pintarTarjeta(id)
+                Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     private fun sincronizarVolumenActualTv(id: Int) {
         lifecycleScope.launch {
             val ip = obtenerIp(id)
-            val cmd = "dumpsys audio | awk '/- STREAM_MUSIC:/,/- STREAM_/' | grep -E 'Current:|Max:' | head -n 4"
+            val cmd = "dumpsys audio | awk '/- STREAM_MUSIC:/,/- STREAM_/' | grep -E 'Muted:|Current:|Max:' | head -n 6"
             val salida = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true) ?: return@launch
+
+            val muteMatch = Regex("Muted:\\s*(true|false)", RegexOption.IGNORE_CASE).find(salida)?.groupValues?.getOrNull(1)
+            if (muteMatch != null) {
+                actualizarEstiloBotonMute(id, muteMatch.equals("true", ignoreCase = true))
+            }
 
             val maxMatch = Regex("Max:\\s*(\\d+)").find(salida)?.groupValues?.getOrNull(1)?.toIntOrNull()
             val curMatch = Regex("Current:.*?(\\d+)").find(salida)?.groupValues?.getOrNull(1)?.toIntOrNull()
@@ -729,11 +778,20 @@ class MainActivity : AppCompatActivity() {
             }
 
             val nivelReal = ((pct / 100f) * maxVol).roundToInt().coerceIn(0, maxVol)
-            val cmd = "cmd media_session volume --stream 3 --set $nivelReal 2>/dev/null || media volume --stream 3 --set $nivelReal 2>/dev/null"
+            val cmd = """
+                cmd media_session volume --stream 3 --set $nivelReal 2>/dev/null
+                media volume --stream 3 --set $nivelReal 2>/dev/null
+                service call audio 10 i32 3 i32 $nivelReal i32 1 2>/dev/null
+                service call audio 11 i32 3 i32 $nivelReal i32 1 2>/dev/null
+            """.trimIndent().replace("\n", "; ")
+
             val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
 
             if (res != null) {
                 EstadoSala.online[id] = true
+                if (pct > 0 && estadoMuteTv[id] == true) {
+                    actualizarEstiloBotonMute(id, false)
+                }
                 pintarTarjeta(id)
             } else {
                 EstadoSala.online[id] = false
@@ -1154,20 +1212,6 @@ class MainActivity : AppCompatActivity() {
         builder.show()
     }
 
-    private fun enviarTeclaRapida(id: Int, keycode: Int) {
-        lifecycleScope.launch {
-            val res = AdbManager.ejecutar(this@MainActivity, obtenerIp(id), "input keyevent $keycode", esAccionManual = true)
-            if (res != null) {
-                EstadoSala.online[id] = true
-                pintarTarjeta(id)
-            } else {
-                EstadoSala.online[id] = false
-                pintarTarjeta(id)
-                Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
     private fun enviarAvisoRuido(id: Int) {
         lifecycleScope.launch {
             val cmd = "am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion RUIDO 2>/dev/null"
@@ -1201,7 +1245,7 @@ class MainActivity : AppCompatActivity() {
                 EstadoSala.online[id] = true
                 pintarTarjeta(id)
                 Toast.makeText(this@MainActivity, "Encendiendo ${obtenerNombre(id)}...", Toast.LENGTH_SHORT).show()
-                delay(2200)
+                delay(3200)
                 AdbManager.cambiarAHdmiUniversal(this@MainActivity, ip)
             } else {
                 Toast.makeText(this@MainActivity, "TV en reposo profundo (usa el control físico)", Toast.LENGTH_SHORT).show()
