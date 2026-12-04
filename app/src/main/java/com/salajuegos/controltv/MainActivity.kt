@@ -664,7 +664,6 @@ class MainActivity : AppCompatActivity() {
             panelDesplegable.addView(filaAcciones)
             panelDesplegable.addView(filaVolumen)
 
-            // Tocar la cabecera despliega o contrae la tarjeta y sincroniza el volumen actual
             headerCompacto.setOnClickListener {
                 val ahoraExpandida = if (tarjetasExpandidas.contains(i)) {
                     tarjetasExpandidas.remove(i)
@@ -717,7 +716,6 @@ class MainActivity : AppCompatActivity() {
             val ip = obtenerIp(id)
             val pct = porcentaje.coerceIn(0, 100)
 
-            // Si aún no conocemos el máximo del TV, lo consultamos primero junto al ajuste
             var maxVol = maxVolumenTv[id] ?: 0
             if (maxVol <= 0) {
                 val info = AdbManager.ejecutar(
@@ -1204,7 +1202,7 @@ class MainActivity : AppCompatActivity() {
                 pintarTarjeta(id)
                 Toast.makeText(this@MainActivity, "Encendiendo ${obtenerNombre(id)}...", Toast.LENGTH_SHORT).show()
                 delay(2200)
-                AdbManager.cambiarAHdmiUniversal(this@MainActivity, ip, 1)
+                AdbManager.cambiarAHdmiUniversal(this@MainActivity, ip)
             } else {
                 Toast.makeText(this@MainActivity, "TV en reposo profundo (usa el control físico)", Toast.LENGTH_SHORT).show()
             }
