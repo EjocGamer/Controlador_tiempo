@@ -16,3 +16,7 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
+
+rootProject.name = "Controlador_tiempo"
+include ':app'
+
