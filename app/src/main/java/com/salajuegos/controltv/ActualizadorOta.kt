@@ -22,8 +22,8 @@ data class InfoReleaseGithub(
 
 object ActualizadorOta {
     // Cambia TU_USUARIO por tu usuario real de GitHub
-    private const val REPO_CONTROL = "TU_USUARIO/Controlador_tiempo"
-    private const val REPO_OVERLAY = "TU_USUARIO/EjocOverlay"
+    private const val REPO_CONTROL = "EjocGamer/Controlador_tiempo"
+    private const val REPO_OVERLAY = "EjocGamer/EjocOverlay"
 
     suspend fun consultarUltimaRelease(esOverlayTv: Boolean): InfoReleaseGithub? = withContext(Dispatchers.IO) {
         val repo = if (esOverlayTv) REPO_OVERLAY else REPO_CONTROL
