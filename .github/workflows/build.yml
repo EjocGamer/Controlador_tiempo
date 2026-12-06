@@ -1,8 +1,10 @@
 name: Compilar APK Control Sala
 on:
   push:
-    branches: [ main, master ]
-  workflow_dispatch:
+    branches: [ main ]
+
+permissions:
+  contents: write
 
 jobs:
   build:
