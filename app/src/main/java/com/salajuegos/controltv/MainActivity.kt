@@ -824,6 +824,7 @@ class MainActivity : AppCompatActivity() {
                 btnActualizarTvs.alpha = 1.0f
                 btnActualizarTvs.text = "📺  Actualizar Estaciones ($tagTv)"
             }
+        }
 
         btnActualizarCelular.setOnClickListener {
             val info = releaseCelular ?: return@setOnClickListener
@@ -844,7 +845,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     txtEstadoGeneral.text = "❌ Error al descargar el APK del celular. Verifica tu internet."
                     btnActualizarCelular.isEnabled = true
-                    btnActualizarTvs.isEnabled = releaseOverlay?.urlApk?.isNotBlank() == true
+                    btnActualizarTvs.isEnabled = releaseOverlay != null
                 }
             }
         }
@@ -871,7 +872,7 @@ class MainActivity : AppCompatActivity() {
 
                 if (apkOverlay == null) {
                     txtDetalleTvs.text = "❌ No se pudo descargar el APK de EjocOverlay."
-                    btnActualizarCelular.isEnabled = releaseCelular?.urlApk?.isNotBlank() == true
+                    btnActualizarCelular.isEnabled = releaseCelular != null
                     btnActualizarTvs.isEnabled = true
                     return@launch
                 }
@@ -897,7 +898,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }.awaitAll()
 
-                btnActualizarCelular.isEnabled = releaseCelular?.urlApk?.isNotBlank() == true
+                btnActualizarCelular.isEnabled = releaseCelular != null
                 btnActualizarTvs.isEnabled = true
                 Toast.makeText(this@MainActivity, "Proceso de actualización de TVs finalizado", Toast.LENGTH_SHORT).show()
             }
