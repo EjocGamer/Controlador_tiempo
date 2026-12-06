@@ -275,7 +275,7 @@ class MainActivity : AppCompatActivity() {
     private fun formatearEnHoras(totalMins: Int): String {
         if (totalMins <= 0) return "0h"
         val h = totalMins / 60
-        val m = totalMins % 60
+        val m = totalMinutos % 60
         return when {
             h == 0 -> "${m}m"
             m == 0 -> "${h}h"
@@ -725,11 +725,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun ajustarVolumenPaso(id: Int, subir: Boolean) {
-    lifecycleScope.launch {
-        val accion = if (subir) "VOL_UP" else "VOL_DOWN"
-        val resp = ClienteTvHttp.enviarAccion(obtenerIp(id), accion)
-        if (resp != null) {
-            EstadoSala.aplicarRespuesta(id, resp)
+        lifecycleScope.launch {
+            val accion = if (subir) "VOL_UP" else "VOL_DOWN"
+            val resp = ClienteTvHttp.enviarAccion(obtenerIp(id), accion)
+            if (resp != null) {
+                EstadoSala.aplicarRespuesta(id, resp)
             }
         }
     }
@@ -809,17 +809,25 @@ class MainActivity : AppCompatActivity() {
             releaseCelular = defCelular.await()
             releaseOverlay = defOverlay.await()
 
-            val tagCel = releaseCelular?.versionTag ?: "No disponible"
-            val tagTv = releaseOverlay?.versionTag ?: "No disponible"
+            val tagCel = if (releaseCelular?.urlApk?.isNotBlank() == true) {
+                releaseCelular!!.versionTag
+            } else {
+                releaseCelular?.errorDetalle ?: "No disponible"
+            }
+            val tagTv = if (releaseOverlay?.urlApk?.isNotBlank() == true) {
+                releaseOverlay!!.versionTag
+            } else {
+                releaseOverlay?.errorDetalle ?: "No disponible"
+            }
             txtEstadoGeneral.text = "Última versión disponible:\n• App Celular: $tagCel\n• Overlay TVs: $tagTv"
 
-            if (releaseCelular != null) {
+            if (releaseCelular?.urlApk?.isNotBlank() == true) {
                 btnActualizarCelular.isEnabled = true
                 btnActualizarCelular.alpha = 1.0f
                 btnActualizarCelular.text = "📱  Instalar App Celular ($tagCel)"
             }
 
-            if (releaseOverlay != null) {
+            if (releaseOverlay?.urlApk?.isNotBlank() == true) {
                 btnActualizarTvs.isEnabled = true
                 btnActualizarTvs.alpha = 1.0f
                 btnActualizarTvs.text = "📺  Actualizar Estaciones ($tagTv)"
@@ -845,7 +853,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     txtEstadoGeneral.text = "❌ Error al descargar el APK del celular. Verifica tu internet."
                     btnActualizarCelular.isEnabled = true
-                    btnActualizarTvs.isEnabled = releaseOverlay != null
+                    btnActualizarTvs.isEnabled = releaseOverlay?.urlApk?.isNotBlank() == true
                 }
             }
         }
@@ -872,7 +880,7 @@ class MainActivity : AppCompatActivity() {
 
                 if (apkOverlay == null) {
                     txtDetalleTvs.text = "❌ No se pudo descargar el APK de EjocOverlay."
-                    btnActualizarCelular.isEnabled = releaseCelular != null
+                    btnActualizarCelular.isEnabled = releaseCelular?.urlApk?.isNotBlank() == true
                     btnActualizarTvs.isEnabled = true
                     return@launch
                 }
@@ -898,7 +906,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }.awaitAll()
 
-                btnActualizarCelular.isEnabled = releaseCelular != null
+                btnActualizarCelular.isEnabled = releaseCelular?.urlApk?.isNotBlank() == true
                 btnActualizarTvs.isEnabled = true
                 Toast.makeText(this@MainActivity, "Proceso de actualización de TVs finalizado", Toast.LENGTH_SHORT).show()
             }
@@ -1325,7 +1333,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (estaEncendido) {
-            (id)
+            apagarTvAhora(id)
         } else {
             encenderTv(id)
         }
@@ -1408,7 +1416,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-
 
     private fun iniciarTiempoLibre(id: Int) {
         lifecycleScope.launch {
