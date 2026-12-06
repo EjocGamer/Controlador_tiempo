@@ -19,6 +19,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.*
 import java.text.NumberFormat
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 
 class MainActivity : AppCompatActivity() {
@@ -59,6 +60,18 @@ class MainActivity : AppCompatActivity() {
         }
         bloqueTitulo.addView(titulo)
 
+        val btnOta = crearPillBoton("🔄", "#131C2E", 14f, "#26344D", 20f).apply {
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            minHeight = dp(40)
+            minimumHeight = dp(40)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, 0, dp(8), 0) }
+            setOnClickListener { mostrarDialogoActualizacionesOta() }
+        }
+
         val btnReportes = crearPillBoton("📊  Reportes", "#131C2E", 13.5f, "#26344D", 20f).apply {
             setTextColor(Color.parseColor("#CBD5E1"))
             setPadding(dp(16), dp(10), dp(16), dp(10))
@@ -68,6 +81,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         topBar.addView(bloqueTitulo)
+        topBar.addView(btnOta)
         topBar.addView(btnReportes)
         root.addView(topBar)
 
@@ -759,6 +773,177 @@ class MainActivity : AppCompatActivity() {
                 pintarTarjeta(id)
             } else if (finalizar) {
                 Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // ==================== ACTUALIZACIONES OTA (CELULAR Y TVS) ====================
+
+    private fun mostrarDialogoActualizacionesOta() {
+        val contenedor = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0F172A"))
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+        }
+
+        val txtEstadoGeneral = TextView(this).apply {
+            text = "Consultando últimas versiones en GitHub..."
+            textSize = 13.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, 0, 0, dp(12))
+        }
+
+        val txtDetalleTvs = TextView(this).apply {
+            text = ""
+            textSize = 12.5f
+            setTypeface(Typeface.MONOSPACE, Typeface.NORMAL)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(dp(10), dp(8), dp(10), dp(12))
+            visibility = View.GONE
+        }
+
+        val btnActualizarCelular = crearPillBoton(
+            "📱  Actualizar App Celular",
+            "#0284C7",
+            14f,
+            "#38BDF8",
+            12f
+        ).apply {
+            isEnabled = false
+            alpha = 0.5f
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, 0, 0, dp(10)) }
+        }
+
+        val btnActualizarTvs = crearPillBoton(
+            "📺  Actualizar Todos los TVs",
+            "#1E293B",
+            14f,
+            "#475569",
+            12f
+        ).apply {
+            isEnabled = false
+            alpha = 0.5f
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        contenedor.addView(txtEstadoGeneral)
+        contenedor.addView(btnActualizarCelular)
+        contenedor.addView(btnActualizarTvs)
+        contenedor.addView(txtDetalleTvs)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("🔄 Centro de Actualizaciones OTA")
+            .setView(contenedor)
+            .setNegativeButton("Cerrar", null)
+            .show()
+
+        var releaseCelular: InfoReleaseGithub? = null
+        var releaseOverlay: InfoReleaseGithub? = null
+
+        lifecycleScope.launch {
+            val defCelular = async { ActualizadorOta.consultarUltimaRelease(esOverlayTv = false) }
+            val defOverlay = async { ActualizadorOta.consultarUltimaRelease(esOverlayTv = true) }
+            releaseCelular = defCelular.await()
+            releaseOverlay = defOverlay.await()
+
+            val tagCel = releaseCelular?.versionTag ?: "No disponible"
+            val tagTv = releaseOverlay?.versionTag ?: "No disponible"
+            txtEstadoGeneral.text = "Última versión disponible:\n• App Celular: $tagCel\n• Overlay TVs: $tagTv"
+
+            if (releaseCelular != null) {
+                btnActualizarCelular.isEnabled = true
+                btnActualizarCelular.alpha = 1.0f
+                btnActualizarCelular.text = "📱  Instalar App Celular ($tagCel)"
+            }
+
+            if (releaseOverlay != null) {
+                btnActualizarTvs.isEnabled = true
+                btnActualizarTvs.alpha = 1.0f
+                btnActualizarTvs.text = "📺  Actualizar Estaciones ($tagTv)"
+            }
+        }
+
+        btnActualizarCelular.setOnClickListener {
+            val info = releaseCelular ?: return@setOnClickListener
+            btnActualizarCelular.isEnabled = false
+            btnActualizarTvs.isEnabled = false
+            txtEstadoGeneral.text = "Descargando ${info.versionTag} para el celular..."
+
+            lifecycleScope.launch {
+                val apk = ActualizadorOta.descargarApk(
+                    this@MainActivity,
+                    info.urlApk,
+                    "control_tiempo_${info.versionTag}.apk"
+                )
+                if (apk != null) {
+                    txtEstadoGeneral.text = "Descarga completa. Abriendo instalador..."
+                    ActualizadorOta.instalarApkEnEsteCelular(this@MainActivity, apk)
+                    dialog.dismiss()
+                } else {
+                    txtEstadoGeneral.text = "❌ Error al descargar el APK del celular. Verifica tu internet."
+                    btnActualizarCelular.isEnabled = true
+                    btnActualizarTvs.isEnabled = releaseOverlay != null
+                }
+            }
+        }
+
+        btnActualizarTvs.setOnClickListener {
+            val info = releaseOverlay ?: return@setOnClickListener
+            val ids = EstadoSala.obtenerIdsEstaciones(this)
+            if (ids.isEmpty()) {
+                Toast.makeText(this, "No hay estaciones configuradas", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+
+            btnActualizarCelular.isEnabled = false
+            btnActualizarTvs.isEnabled = false
+            txtDetalleTvs.visibility = View.VISIBLE
+            txtDetalleTvs.text = "Descargando ${info.versionTag} a caché local..."
+
+            lifecycleScope.launch {
+                val apkOverlay = ActualizadorOta.descargarApk(
+                    this@MainActivity,
+                    info.urlApk,
+                    "ejoc_overlay_${info.versionTag}.apk"
+                )
+
+                if (apkOverlay == null) {
+                    txtDetalleTvs.text = "❌ No se pudo descargar el APK de EjocOverlay."
+                    btnActualizarCelular.isEnabled = releaseCelular != null
+                    btnActualizarTvs.isEnabled = true
+                    return@launch
+                }
+
+                val estadosPorId = ConcurrentHashMap<Int, String>()
+                ids.forEach { id -> estadosPorId[id] = "⏳ ${obtenerNombre(id)}: enviando..." }
+
+                fun refrescarLogTvs() {
+                    txtDetalleTvs.text = ids.joinToString("\n") { id -> estadosPorId[id] ?: "" }
+                }
+                refrescarLogTvs()
+
+                ids.map { id ->
+                    async {
+                        val ip = obtenerIp(id)
+                        val exito = AdbManager.instalarApkRemoto(this@MainActivity, ip, apkOverlay)
+                        estadosPorId[id] = if (exito) {
+                            "✅ ${obtenerNombre(id)} ($ip): Actualizado"
+                        } else {
+                            "❌ ${obtenerNombre(id)} ($ip): Sin respuesta ADB"
+                        }
+                        withContext(Dispatchers.Main) { refrescarLogTvs() }
+                    }
+                }.awaitAll()
+
+                btnActualizarCelular.isEnabled = releaseCelular != null
+                btnActualizarTvs.isEnabled = true
+                Toast.makeText(this@MainActivity, "Proceso de actualización de TVs finalizado", Toast.LENGTH_SHORT).show()
             }
         }
     }
