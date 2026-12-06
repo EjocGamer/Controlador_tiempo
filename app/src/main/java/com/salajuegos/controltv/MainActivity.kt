@@ -27,6 +27,12 @@ class MainActivity : AppCompatActivity() {
     private val tarjetasExpandidas = HashSet<Int>()
     private val usuarioArrastrandoVolumen = HashSet<Int>()
     private val jobsVolumenDebounce = HashMap<Int, Job>()
+    private val protegerVolumenHasta = HashMap<Int, Long>()
+    private val protegerEnergiaHasta = HashMap<Int, Long>()
+    private val estadoEnergiaEsperado = HashMap<Int, Boolean>()
+    private val tarjetasExpandidas = HashSet<Int>()
+    private val usuarioArrastrandoVolumen = HashSet<Int>()
+    private val jobsVolumenDebounce = HashMap<Int, Job>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -735,19 +741,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun establecerVolumenEnVivo(id: Int, porcentaje: Int, finalizar: Boolean) {
+        EstadoSala.volumen[id] = porcentaje
+        protegerVolumenHasta[id] = System.currentTimeMillis() + 3000L
+
         lifecycleScope.launch {
             val resp = ClienteTvHttp.enviarAccion(obtenerIp(id), "VOL_SET", porcentaje = porcentaje)
             if (finalizar) {
                 usuarioArrastrandoVolumen.remove(id)
             }
             if (resp != null) {
-                EstadoSala.aplicarRespuesta(id, resp)
+                // Conservar el porcentaje elegido si aún estamos dentro de la ventana de protección
+                val volResp = if (System.currentTimeMillis() < (protegerVolumenHasta[id] ?: 0L)) {
+                    porcentaje
+                } else {
+                    resp.volumen
+                }
+                EstadoSala.aplicarRespuesta(id, resp.copy(volumen = volResp))
                 pintarTarjeta(id)
             } else if (finalizar) {
                 Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
             }
         }
     }
+
 
     // ==================== PANTALLA DE REPORTES INTEGRADA ====================
 
@@ -1162,7 +1178,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun alternarEnergiaTv(id: Int) {
-        if (EstadoSala.online[id] == true) {
+        val estaEncendido = if (System.currentTimeMillis() < (protegerEnergiaHasta[id] ?: 0L)) {
+            estadoEnergiaEsperado[id] ?: (EstadoSala.online[id] == true)
+        } else {
+            EstadoSala.online[id] == true
+        }
+
+        if (estaEncendido) {
             apagarTvAhora(id)
         } else {
             encenderTv(id)
@@ -1172,61 +1194,28 @@ class MainActivity : AppCompatActivity() {
     private fun encenderTv(id: Int) {
         lifecycleScope.launch {
             val ip = obtenerIp(id)
-            // 1. Intento directo vía servidor nativo HTTP del TV (despierta pantalla + cambia a HDMI 1)
+            protegerEnergiaHasta[id] = System.currentTimeMillis() + 6000L
+            estadoEnergiaEsperado[id] = true
+            EstadoSala.online[id] = true
+            pintarTarjeta(id)
+
+            // 1. Autorizar overlay y saltar a HDMI 1 por HTTP + despertar pantalla por ADB (privilegio shell)
             val respHttp = ClienteTvHttp.enviarAccion(ip, "ENCENDER")
-            if (respHttp != null) {
-                EstadoSala.online[id] = true
-                pintarTarjeta(id)
+            val resAdb = AdbManager.ejecutar(this@MainActivity, ip, "input keyevent 224", esAccionManual = true)
+
+            if (respHttp != null || resAdb != null) {
                 Toast.makeText(this@MainActivity, "Encendiendo ${obtenerNombre(id)} (HDMI 1)...", Toast.LENGTH_SHORT).show()
-                delay(2200)
+                delay(2400)
+                ClienteTvHttp.enviarAccion(ip, "HDMI1")
                 ClienteTvHttp.consultarEstado(ip, esManual = true)?.let {
                     EstadoSala.aplicarRespuesta(id, it)
                     pintarTarjeta(id)
                 }
-                return@launch
-            }
-
-            // 2. Respaldo de emergencia por ADB si el TV estaba en suspensión profunda
-            val cmdAdb = "am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion ENCENDER 2>/dev/null; input keyevent 224"
-            val resAdb = AdbManager.ejecutar(this@MainActivity, ip, cmdAdb, esAccionManual = true)
-            if (resAdb != null) {
-                EstadoSala.online[id] = true
+            } else {
+                protegerEnergiaHasta.remove(id)
+                EstadoSala.online[id] = false
                 pintarTarjeta(id)
-                Toast.makeText(this@MainActivity, "Despertando ${obtenerNombre(id)}...", Toast.LENGTH_SHORT).show()
-                delay(2500)
-                ClienteTvHttp.enviarAccion(ip, "HDMI1")
-            } else {
                 Toast.makeText(this@MainActivity, "TV en reposo profundo (usa el control físico)", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    private fun quitarTimerTv(id: Int) {
-        lifecycleScope.launch {
-            val ip = obtenerIp(id)
-            val estabaEnLibre = EstadoSala.esLibre[id] == true
-            if (estabaEnLibre) {
-                val resp = ClienteTvHttp.enviarAccion(ip, "CLEAR")
-                if (resp != null) {
-                    EstadoSala.aplicarRespuesta(id, resp)
-                    setVentanaGracia(id, false)
-                    pintarTarjeta(id)
-                    Toast.makeText(this@MainActivity, "Tiempo Libre detenido en ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this@MainActivity, "Sin conexión con ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
-                }
-            } else {
-                val resp = ClienteTvHttp.enviarAccion(ip, "ESPERA")
-                if (resp != null) {
-                    EstadoSala.aplicarRespuesta(id, resp)
-                    setVentanaGracia(id, true)
-                    pintarTarjeta(id)
-                    val acum = obtenerMinutosAcumulados(id)
-                    val msgAcum = if (acum > 0) " (Mantiene ${formatearEnHoras(acum)})" else ""
-                    Toast.makeText(this@MainActivity, "🛡️ Ventana de seguridad activa$msgAcum", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this@MainActivity, "Sin conexión con ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
-                }
             }
         }
     }
@@ -1234,19 +1223,33 @@ class MainActivity : AppCompatActivity() {
     private fun apagarTvAhora(id: Int) {
         lifecycleScope.launch {
             val ip = obtenerIp(id)
-            val resp = ClienteTvHttp.enviarAccion(ip, "APAGAR")
-            if (resp != null) {
-                EstadoSala.online[id] = false
-                EstadoSala.esLibre[id] = false
-                EstadoSala.segundos[id] = 0
-                limpiarMinutosAcumulados(id)
-                pintarTarjeta(id)
+            protegerEnergiaHasta[id] = System.currentTimeMillis() + 6000L
+            estadoEnergiaEsperado[id] = false
+            EstadoSala.online[id] = false
+            EstadoSala.esLibre[id] = false
+            EstadoSala.segundos[id] = 0
+            limpiarMinutosAcumulados(id)
+            pintarTarjeta(id)
+
+            // 1. Limpiar sesión/overlay por HTTP
+            val respHttp = ClienteTvHttp.enviarAccion(ip, "CLEAR")
+            // 2. Apagar pantalla con privilegio shell ADB (223 = SLEEP dedicado, fallback 26 = POWER)
+            val resAdb = AdbManager.ejecutar(
+                this@MainActivity,
+                ip,
+                "input keyevent 223 || input keyevent 26",
+                esAccionManual = true
+            )
+
+            if (respHttp != null || resAdb != null) {
                 Toast.makeText(this@MainActivity, "Apagando ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
             } else {
+                protegerEnergiaHasta.remove(id)
                 Toast.makeText(this@MainActivity, "Sin conexión con ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
             }
         }
     }
+
 
     private fun iniciarTiempoLibre(id: Int) {
         lifecycleScope.launch {
@@ -1407,12 +1410,20 @@ class MainActivity : AppCompatActivity() {
             )
         }
         val volActual = EstadoSala.volumen[id]
-        if (volActual != null && !usuarioArrastrandoVolumen.contains(id)) {
+        val bloqueoVol = usuarioArrastrandoVolumen.contains(id) ||
+            System.currentTimeMillis() < (protegerVolumenHasta[id] ?: 0L)
+        if (volActual != null && !bloqueoVol) {
             sliderVol?.progress = volActual
             txtVolPct?.text = "$volActual%"
         }
 
-        if (EstadoSala.online[id] != true) {
+        val encendidoReal = if (System.currentTimeMillis() < (protegerEnergiaHasta[id] ?: 0L)) {
+            estadoEnergiaEsperado[id] ?: (EstadoSala.online[id] == true)
+        } else {
+            EstadoSala.online[id] == true
+        }
+
+        if (!encendidoReal) {
             puntoEstado?.background = crearFondoRedondeado("#EF4444", 10f)
             txtSubEstado?.text = if (bloqueada) "Apagado • 🔒 Bloqueada" else "Apagado"
             txtReloj.text = "00:00:00"
@@ -1424,6 +1435,7 @@ class MainActivity : AppCompatActivity() {
             }
             return
         }
+
 
         btnEnergia?.apply {
             text = "⏻\nApagar"
