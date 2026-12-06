@@ -30,9 +30,6 @@ class MainActivity : AppCompatActivity() {
     private val protegerVolumenHasta = HashMap<Int, Long>()
     private val protegerEnergiaHasta = HashMap<Int, Long>()
     private val estadoEnergiaEsperado = HashMap<Int, Boolean>()
-    private val tarjetasExpandidas = HashSet<Int>()
-    private val usuarioArrastrandoVolumen = HashSet<Int>()
-    private val jobsVolumenDebounce = HashMap<Int, Job>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -228,6 +225,9 @@ class MainActivity : AppCompatActivity() {
         EstadoSala.mute.remove(id)
         EstadoSala.volumen.remove(id)
         tarjetasExpandidas.remove(id)
+        protegerVolumenHasta.remove(id)
+        protegerEnergiaHasta.remove(id)
+        estadoEnergiaEsperado.remove(id)
 
         construirTarjetas()
         Toast.makeText(this, "Estación eliminada", Toast.LENGTH_SHORT).show()
@@ -750,7 +750,6 @@ class MainActivity : AppCompatActivity() {
                 usuarioArrastrandoVolumen.remove(id)
             }
             if (resp != null) {
-                // Conservar el porcentaje elegido si aún estamos dentro de la ventana de protección
                 val volResp = if (System.currentTimeMillis() < (protegerVolumenHasta[id] ?: 0L)) {
                     porcentaje
                 } else {
@@ -763,7 +762,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-
 
     // ==================== PANTALLA DE REPORTES INTEGRADA ====================
 
@@ -1199,7 +1197,6 @@ class MainActivity : AppCompatActivity() {
             EstadoSala.online[id] = true
             pintarTarjeta(id)
 
-            // 1. Autorizar overlay y saltar a HDMI 1 por HTTP + despertar pantalla por ADB (privilegio shell)
             val respHttp = ClienteTvHttp.enviarAccion(ip, "ENCENDER")
             val resAdb = AdbManager.ejecutar(this@MainActivity, ip, "input keyevent 224", esAccionManual = true)
 
@@ -1220,6 +1217,36 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun quitarTimerTv(id: Int) {
+        lifecycleScope.launch {
+            val ip = obtenerIp(id)
+            val estabaEnLibre = EstadoSala.esLibre[id] == true
+            if (estabaEnLibre) {
+                val resp = ClienteTvHttp.enviarAccion(ip, "CLEAR")
+                if (resp != null) {
+                    EstadoSala.aplicarRespuesta(id, resp)
+                    setVentanaGracia(id, false)
+                    pintarTarjeta(id)
+                    Toast.makeText(this@MainActivity, "Tiempo Libre detenido en ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this@MainActivity, "Sin conexión con ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                val resp = ClienteTvHttp.enviarAccion(ip, "ESPERA")
+                if (resp != null) {
+                    EstadoSala.aplicarRespuesta(id, resp)
+                    setVentanaGracia(id, true)
+                    pintarTarjeta(id)
+                    val acum = obtenerMinutosAcumulados(id)
+                    val msgAcum = if (acum > 0) " (Mantiene ${formatearEnHoras(acum)})" else ""
+                    Toast.makeText(this@MainActivity, "🛡️ Ventana de seguridad activa$msgAcum", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this@MainActivity, "Sin conexión con ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     private fun apagarTvAhora(id: Int) {
         lifecycleScope.launch {
             val ip = obtenerIp(id)
@@ -1231,9 +1258,7 @@ class MainActivity : AppCompatActivity() {
             limpiarMinutosAcumulados(id)
             pintarTarjeta(id)
 
-            // 1. Limpiar sesión/overlay por HTTP
             val respHttp = ClienteTvHttp.enviarAccion(ip, "CLEAR")
-            // 2. Apagar pantalla con privilegio shell ADB (223 = SLEEP dedicado, fallback 26 = POWER)
             val resAdb = AdbManager.ejecutar(
                 this@MainActivity,
                 ip,
@@ -1249,7 +1274,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-
 
     private fun iniciarTiempoLibre(id: Int) {
         lifecycleScope.launch {
@@ -1399,7 +1423,6 @@ class MainActivity : AppCompatActivity() {
 
         txtTitulo.text = nombre
 
-        // Sincronizar UI de volumen y mute con el estado real reportado por el TV
         val muteado = EstadoSala.mute[id] == true
         btnMute?.apply {
             text = if (muteado) "🔇" else "🔊"
@@ -1435,7 +1458,6 @@ class MainActivity : AppCompatActivity() {
             }
             return
         }
-
 
         btnEnergia?.apply {
             text = "⏻\nApagar"
