@@ -1331,7 +1331,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (estaEncendido) {
-            apagarTvAhora(id)
+            (id)
         } else {
             encenderTv(id)
         }
@@ -1404,8 +1404,6 @@ class MainActivity : AppCompatActivity() {
             limpiarMinutosAcumulados(id)
             pintarTarjeta(id)
 
-            ClienteTvHttp.enviarAccion(ip, "CLEAR")
-
             val cmd = "rm -f /sdcard/Download/sala_fin.txt /sdcard/Download/sala_pid.txt /sdcard/Download/sala_libre.txt; am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion CLEAR 2>/dev/null; input keyevent 26"
             val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
             if (res != null) {
@@ -1416,6 +1414,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+
 
     private fun iniciarTiempoLibre(id: Int) {
         lifecycleScope.launch {
