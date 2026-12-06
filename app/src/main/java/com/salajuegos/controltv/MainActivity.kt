@@ -2,6 +2,7 @@ package com.salajuegos.controltv
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -24,11 +25,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var contenedorTvs: LinearLayout
     private val tarjetasExpandidas = HashSet<Int>()
-    private val estadoMuteTv = HashMap<Int, Boolean>()
-
-    // Evita que VigilanteService revierta el botón Encender/Apagar mientras el TV se suspende o despierta
-    private val bloqueoEstadoEnergiaHasta = HashMap<Int, Long>()
-    private val estadoEnergiaForzado = HashMap<Int, Boolean>()
+    private val usuarioArrastrandoVolumen = HashSet<Int>()
+    private val jobsVolumenDebounce = HashMap<Int, Job>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -105,7 +103,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        EstadoSala.appEnPrimerPlano = true
         sincronizarAhoraEnParalelo()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        EstadoSala.appEnPrimerPlano = false
     }
 
     private fun dp(valor: Int): Int {
@@ -156,21 +160,17 @@ class MainActivity : AppCompatActivity() {
         return prefs.getString("ip_$id", "192.168.1.${100 + id}") ?: "192.168.1.${100 + id}"
     }
 
-    private fun obtenerTarifa15(id: Int): Int {
-        return getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getInt("tarifa_15_$id", 1500)
-    }
+    private fun obtenerTarifa15(id: Int): Int =
+        getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getInt("tarifa_15_$id", 1500)
 
-    private fun obtenerTarifa30(id: Int): Int {
-        return getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getInt("tarifa_30_$id", 2500)
-    }
+    private fun obtenerTarifa30(id: Int): Int =
+        getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getInt("tarifa_30_$id", 2500)
 
-    private fun obtenerTarifa45(id: Int): Int {
-        return getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getInt("tarifa_45_$id", 3500)
-    }
+    private fun obtenerTarifa45(id: Int): Int =
+        getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getInt("tarifa_45_$id", 3500)
 
-    private fun obtenerTarifa60(id: Int): Int {
-        return getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getInt("tarifa_60_$id", 4500)
-    }
+    private fun obtenerTarifa60(id: Int): Int =
+        getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getInt("tarifa_60_$id", 4500)
 
     private fun guardarConfig(
         id: Int,
@@ -219,10 +219,9 @@ class MainActivity : AppCompatActivity() {
         EstadoSala.online.remove(id)
         EstadoSala.segundos.remove(id)
         EstadoSala.esLibre.remove(id)
+        EstadoSala.mute.remove(id)
+        EstadoSala.volumen.remove(id)
         tarjetasExpandidas.remove(id)
-        estadoMuteTv.remove(id)
-        bloqueoEstadoEnergiaHasta.remove(id)
-        estadoEnergiaForzado.remove(id)
 
         construirTarjetas()
         Toast.makeText(this, "Estación eliminada", Toast.LENGTH_SHORT).show()
@@ -269,13 +268,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun estaBloqueada(id: Int): Boolean {
-        return getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getBoolean("bloqueada_$id", false)
-    }
+    private fun estaBloqueada(id: Int): Boolean =
+        getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getBoolean("bloqueada_$id", false)
 
-    private fun esVentanaGracia(id: Int): Boolean {
-        return getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getBoolean("libre_es_gracia_$id", false)
-    }
+    private fun esVentanaGracia(id: Int): Boolean =
+        getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getBoolean("libre_es_gracia_$id", false)
 
     private fun setVentanaGracia(id: Int, esGracia: Boolean) {
         getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).edit()
@@ -283,9 +280,8 @@ class MainActivity : AppCompatActivity() {
             .apply()
     }
 
-    private fun obtenerMinutosAcumulados(id: Int): Int {
-        return getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getInt("mins_acumulados_$id", 0)
-    }
+    private fun obtenerMinutosAcumulados(id: Int): Int =
+        getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getInt("mins_acumulados_$id", 0)
 
     private fun sumarMinutosAcumulados(id: Int, mins: Int) {
         val prefs = getSharedPreferences("sala_tvs", Context.MODE_PRIVATE)
@@ -424,7 +420,7 @@ class MainActivity : AppCompatActivity() {
             headerCompacto.addView(txtReloj)
             headerCompacto.addView(txtFlecha)
 
-            // 2. PANEL DESPLEGABLE MINIMALISTA
+            // 2. PANEL DESPLEGABLE
             val panelDesplegable = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 visibility = if (expandida) View.VISIBLE else View.GONE
@@ -432,7 +428,6 @@ class MainActivity : AppCompatActivity() {
                 tag = "extra_$i"
             }
 
-            // Barra discreta superior: [IP] | [⏹ Quitar] [🔒 Candado] [⚙️ Config]
             val barraHerramientas = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -500,7 +495,6 @@ class MainActivity : AppCompatActivity() {
             barraHerramientas.addView(btnCandado)
             barraHerramientas.addView(btnConfig)
 
-            // Cuadrícula 2x2 de tiempo
             val filaTiempos1 = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, 0, 0, dp(10))
@@ -535,10 +529,9 @@ class MainActivity : AppCompatActivity() {
             filaTiempos2.addView(btn45)
             filaTiempos2.addView(btn60)
 
-            // Fila de 4 tarjetas cuadradas: [✕ Cerrar] [🕒 Tiempo Libre] [🔇 Aviso Ruido] [⏻ Encender/Apagar]
             val filaAcciones = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(0, 0, 0, dp(12))
+                setPadding(0, 0, 0, dp(14))
             }
 
             val btnCerrar = crearPillBoton(
@@ -625,53 +618,79 @@ class MainActivity : AppCompatActivity() {
             filaAcciones.addView(btnRuido)
             filaAcciones.addView(btnEnergiaUnico)
 
-            // Barra inferior de volumen táctil: [🔇/🔊 Mute] [🔉 −] [🔊 +]
+            // Barra inferior de volumen nativo en tiempo real: [Mute] + [SeekBar] + [%]
             val filaVolumen = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(2), dp(2), dp(2), dp(2))
             }
 
-            val estaMuteado = estadoMuteTv[i] == true
-            val btnMute = crearPillBoton(
-                if (estaMuteado) "🔇 Mute" else "🔊 Mute",
-                if (estaMuteado) "#451A1E" else "#1E293B",
-                13f,
-                if (estaMuteado) "#EF4444" else "#334155",
-                14f
-            ).apply {
-                setTextColor(if (estaMuteado) Color.parseColor("#FCA5A5") else Color.parseColor("#E2E8F0"))
-                minHeight = dp(44)
-                minimumHeight = dp(44)
+            val estaMuteado = EstadoSala.mute[i] == true
+            val btnMuteIcono = TextView(this).apply {
+                text = if (estaMuteado) "🔇" else "🔊"
+                textSize = 17f
+                gravity = Gravity.CENTER
+                background = crearFondoRedondeado(
+                    if (estaMuteado) "#451A1E" else "#1E293B",
+                    10f,
+                    if (estaMuteado) "#EF4444" else "#334155"
+                )
+                setPadding(dp(10), dp(6), dp(10), dp(6))
                 tag = "mute_$i"
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f).apply {
-                    setMargins(0, 0, dp(4), 0)
-                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(0, 0, dp(10), 0) }
                 setOnClickListener { alternarMuteTv(i) }
             }
 
-            val btnVolMenos = crearPillBoton("🔉 −", "#1E293B", 15f, "#334155", 14f).apply {
-                setTextColor(Color.parseColor("#E2E8F0"))
-                minHeight = dp(44)
-                minimumHeight = dp(44)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(dp(4), 0, dp(4), 0)
-                }
-                setOnClickListener { ajustarVolumenPaso(i, subir = false) }
+            val volInicial = EstadoSala.volumen[i] ?: 50
+            val txtPorcentajeVol = TextView(this).apply {
+                text = "$volInicial%"
+                textSize = 12.5f
+                setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+                setTextColor(Color.parseColor("#94A3B8"))
+                gravity = Gravity.END
+                tag = "voltxt_$i"
+                layoutParams = LinearLayout.LayoutParams(dp(40), LinearLayout.LayoutParams.WRAP_CONTENT)
             }
 
-            val btnVolMas = crearPillBoton("🔊 +", "#1E293B", 15f, "#334155", 14f).apply {
-                setTextColor(Color.parseColor("#E2E8F0"))
-                minHeight = dp(44)
-                minimumHeight = dp(44)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(dp(4), 0, 0, 0)
+            val sliderVolumen = SeekBar(this).apply {
+                max = 100
+                progress = volInicial
+                tag = "vol_$i"
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    progressTintList = ColorStateList.valueOf(Color.parseColor("#38BDF8"))
+                    thumbTintList = ColorStateList.valueOf(Color.parseColor("#E2E8F0"))
                 }
-                setOnClickListener { ajustarVolumenPaso(i, subir = true) }
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                        usuarioArrastrandoVolumen.add(i)
+                    }
+
+                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        if (!fromUser) return
+                        txtPorcentajeVol.text = "$progress%"
+                        jobsVolumenDebounce[i]?.cancel()
+                        jobsVolumenDebounce[i] = lifecycleScope.launch {
+                            delay(90)
+                            establecerVolumenEnVivo(i, progress, finalizar = false)
+                        }
+                    }
+
+                    override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                        jobsVolumenDebounce[i]?.cancel()
+                        val porcentajeFinal = seekBar?.progress ?: 50
+                        txtPorcentajeVol.text = "$porcentajeFinal%"
+                        establecerVolumenEnVivo(i, porcentajeFinal, finalizar = true)
+                    }
+                })
             }
 
-            filaVolumen.addView(btnMute)
-            filaVolumen.addView(btnVolMenos)
-            filaVolumen.addView(btnVolMas)
+            filaVolumen.addView(btnMuteIcono)
+            filaVolumen.addView(sliderVolumen)
+            filaVolumen.addView(txtPorcentajeVol)
 
             panelDesplegable.addView(barraHerramientas)
             panelDesplegable.addView(filaTiempos1)
@@ -690,7 +709,7 @@ class MainActivity : AppCompatActivity() {
                 panelDesplegable.visibility = if (ahoraExpandida) View.VISIBLE else View.GONE
                 txtFlecha.text = if (ahoraExpandida) "⌃" else "⌄"
                 if (ahoraExpandida) {
-                    sincronizarEstadoMuteTv(i)
+                    sincronizarEstacionIndividual(i)
                 }
             }
 
@@ -698,74 +717,34 @@ class MainActivity : AppCompatActivity() {
             card.addView(panelDesplegable)
             contenedorTvs.addView(card)
             pintarTarjeta(i)
-            if (expandida) {
-                sincronizarEstadoMuteTv(i)
-            }
         }
     }
 
-    // ==================== CONTROL DE VOLUMEN TÁCTIL Y MUTE ====================
-
-    private fun actualizarEstiloBotonMute(id: Int, muteado: Boolean) {
-        estadoMuteTv[id] = muteado
-        val btnMute = contenedorTvs.findViewWithTag<Button>("mute_$id") ?: return
-        btnMute.text = if (muteado) "🔇 Mute" else "🔊 Mute"
-        btnMute.background = crearFondoRedondeado(
-            if (muteado) "#451A1E" else "#1E293B",
-            14f,
-            if (muteado) "#EF4444" else "#334155"
-        )
-        btnMute.setTextColor(if (muteado) Color.parseColor("#FCA5A5") else Color.parseColor("#E2E8F0"))
-    }
+    // ==================== CONTROL DE VOLUMEN EN VIVO Y MUTE ====================
 
     private fun alternarMuteTv(id: Int) {
         lifecycleScope.launch {
-            val ip = obtenerIp(id)
-            val nuevoMute = !(estadoMuteTv[id] ?: false)
-            val ajusteCmd = if (nuevoMute) "mute" else "unmute"
-            val cmd = "cmd media_session volume --stream 3 --adj $ajusteCmd 2>/dev/null; input keyevent 164"
-            val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
-            if (res != null) {
-                EstadoSala.online[id] = true
-                actualizarEstiloBotonMute(id, nuevoMute)
+            val resp = ClienteTvHttp.enviarAccion(obtenerIp(id), "MUTE")
+            if (resp != null) {
+                EstadoSala.aplicarRespuesta(id, resp)
                 pintarTarjeta(id)
             } else {
-                EstadoSala.online[id] = false
-                pintarTarjeta(id)
                 Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
-    private fun ajustarVolumenPaso(id: Int, subir: Boolean) {
+    private fun establecerVolumenEnVivo(id: Int, porcentaje: Int, finalizar: Boolean) {
         lifecycleScope.launch {
-            val ip = obtenerIp(id)
-            val keycode = if (subir) 24 else 25 // 24 = VOLUME_UP, 25 = VOLUME_DOWN
-            val adj = if (subir) "raise" else "lower"
-            val cmd = "input keyevent $keycode; input keyevent $keycode; cmd media_session volume --stream 3 --adj $adj 2>/dev/null"
-            val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
-            if (res != null) {
-                EstadoSala.online[id] = true
-                if (subir && estadoMuteTv[id] == true) {
-                    actualizarEstiloBotonMute(id, false)
-                }
-                pintarTarjeta(id)
-            } else {
-                EstadoSala.online[id] = false
-                pintarTarjeta(id)
-                Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
+            val resp = ClienteTvHttp.enviarAccion(obtenerIp(id), "VOL_SET", porcentaje = porcentaje)
+            if (finalizar) {
+                usuarioArrastrandoVolumen.remove(id)
             }
-        }
-    }
-
-    private fun sincronizarEstadoMuteTv(id: Int) {
-        lifecycleScope.launch {
-            val ip = obtenerIp(id)
-            val cmd = "dumpsys audio | awk '/- STREAM_MUSIC:/,/- STREAM_/' | grep 'Muted:' | head -n 1"
-            val salida = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true) ?: return@launch
-            val muteMatch = Regex("Muted:\\s*(true|false)", RegexOption.IGNORE_CASE).find(salida)?.groupValues?.getOrNull(1)
-            if (muteMatch != null) {
-                actualizarEstiloBotonMute(id, muteMatch.equals("true", ignoreCase = true))
+            if (resp != null) {
+                EstadoSala.aplicarRespuesta(id, resp)
+                pintarTarjeta(id)
+            } else if (finalizar) {
+                Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -936,9 +915,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     cuerpoReporte.addView(lineaReg)
                 }
-            }
 
-            if (registros.isNotEmpty()) {
                 val btnCompartirOpcional = crearPillBoton("📤 Compartir Resumen (Opcional)", "#1E293B", 13f, "#475569", 10f).apply {
                     setTextColor(Color.parseColor("#CBD5E1"))
                     minHeight = dp(40)
@@ -975,7 +952,6 @@ class MainActivity : AppCompatActivity() {
 
         contenedorPrincipal.addView(filaFiltros)
         contenedorPrincipal.addView(scrollContenido)
-
         renderizarReporte(periodoActual)
 
         AlertDialog.Builder(this)
@@ -1009,37 +985,28 @@ class MainActivity : AppCompatActivity() {
         startActivity(Intent.createChooser(intentShare, "Compartir resumen opcional"))
     }
 
-    // ==================== FIN PANTALLA DE REPORTES ====================
+    // ==================== SINCRONIZACIÓN RÁPIDA HTTP ====================
+
+    private fun sincronizarEstacionIndividual(id: Int) {
+        lifecycleScope.launch {
+            val resp = ClienteTvHttp.consultarEstado(obtenerIp(id), esManual = true)
+            if (resp != null) {
+                EstadoSala.aplicarRespuesta(id, resp)
+            } else {
+                EstadoSala.online[id] = false
+            }
+            pintarTarjeta(id)
+        }
+    }
 
     private fun sincronizarAhoraEnParalelo() {
         lifecycleScope.launch {
             val ids = EstadoSala.obtenerIdsEstaciones(this@MainActivity)
             ids.map { id ->
                 async {
-                    val ip = obtenerIp(id)
-                    val salida = AdbManager.ejecutar(
-                        this@MainActivity,
-                        ip,
-                        "cat /sdcard/Download/sala_fin.txt 2>/dev/null; echo '|'; cat /sdcard/Download/sala_libre.txt 2>/dev/null; echo '|'; date +%s",
-                        esAccionManual = true
-                    )
-                    if (salida != null) {
-                        EstadoSala.online[id] = true
-                        val partes = salida.split("|")
-                        val ahora = partes.getOrNull(2)?.trim()?.toLongOrNull() ?: 0L
-                        val inicioLibre = partes.getOrNull(1)?.trim()?.toLongOrNull() ?: 0L
-                        val fin = partes.getOrNull(0)?.trim()?.toLongOrNull() ?: 0L
-
-                        if (ahora > 1700000000L && inicioLibre > 1700000000L && ahora >= inicioLibre) {
-                            EstadoSala.esLibre[id] = true
-                            EstadoSala.segundos[id] = (ahora - inicioLibre).toInt()
-                        } else if (ahora > 1700000000L && fin > ahora) {
-                            EstadoSala.esLibre[id] = false
-                            EstadoSala.segundos[id] = (fin - ahora).toInt()
-                        } else {
-                            EstadoSala.esLibre[id] = false
-                            EstadoSala.segundos[id] = 0
-                        }
+                    val resp = ClienteTvHttp.consultarEstado(obtenerIp(id), esManual = true)
+                    if (resp != null) {
+                        EstadoSala.aplicarRespuesta(id, resp)
                     } else {
                         EstadoSala.online[id] = false
                     }
@@ -1170,9 +1137,7 @@ class MainActivity : AppCompatActivity() {
                 AlertDialog.Builder(this)
                     .setTitle("Eliminar ${obtenerNombre(id)}")
                     .setMessage("¿Seguro que deseas eliminar esta estación de la lista?")
-                    .setPositiveButton("Sí, eliminar") { _, _ ->
-                        eliminarEstacion(id)
-                    }
+                    .setPositiveButton("Sí, eliminar") { _, _ -> eliminarEstacion(id) }
                     .setNegativeButton("Cancelar", null)
                     .show()
             }
@@ -1181,32 +1146,23 @@ class MainActivity : AppCompatActivity() {
         builder.show()
     }
 
+    // ==================== ACCIONES DE CONTROL DE SALA ====================
+
     private fun enviarAvisoRuido(id: Int) {
         lifecycleScope.launch {
-            val cmd = "am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion RUIDO 2>/dev/null"
-            val res = AdbManager.ejecutar(this@MainActivity, obtenerIp(id), cmd, esAccionManual = true)
-            if (res != null) {
-                EstadoSala.online[id] = true
+            val resp = ClienteTvHttp.enviarAccion(obtenerIp(id), "RUIDO")
+            if (resp != null) {
+                EstadoSala.aplicarRespuesta(id, resp)
                 pintarTarjeta(id)
                 Toast.makeText(this@MainActivity, "🔇 Aviso de ruido enviado a ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
             } else {
-                EstadoSala.online[id] = false
-                pintarTarjeta(id)
                 Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
-    private fun estaEncendidoVisualmente(id: Int): Boolean {
-        val hasta = bloqueoEstadoEnergiaHasta[id] ?: 0L
-        if (System.currentTimeMillis() < hasta) {
-            return estadoEnergiaForzado[id] ?: (EstadoSala.online[id] == true)
-        }
-        return EstadoSala.online[id] == true
-    }
-
     private fun alternarEnergiaTv(id: Int) {
-        if (estaEncendidoVisualmente(id)) {
+        if (EstadoSala.online[id] == true) {
             apagarTvAhora(id)
         } else {
             encenderTv(id)
@@ -1216,16 +1172,29 @@ class MainActivity : AppCompatActivity() {
     private fun encenderTv(id: Int) {
         lifecycleScope.launch {
             val ip = obtenerIp(id)
-            val cmd = "am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion PERMITIR 2>/dev/null; input keyevent 224"
-            val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
-            if (res != null) {
-                bloqueoEstadoEnergiaHasta[id] = System.currentTimeMillis() + 8000L
-                estadoEnergiaForzado[id] = true
+            // 1. Intento directo vía servidor nativo HTTP del TV (despierta pantalla + cambia a HDMI 1)
+            val respHttp = ClienteTvHttp.enviarAccion(ip, "ENCENDER")
+            if (respHttp != null) {
                 EstadoSala.online[id] = true
                 pintarTarjeta(id)
-                Toast.makeText(this@MainActivity, "Encendiendo ${obtenerNombre(id)}...", Toast.LENGTH_SHORT).show()
-                delay(3200)
-                AdbManager.cambiarAHdmiUniversal(this@MainActivity, ip)
+                Toast.makeText(this@MainActivity, "Encendiendo ${obtenerNombre(id)} (HDMI 1)...", Toast.LENGTH_SHORT).show()
+                delay(2200)
+                ClienteTvHttp.consultarEstado(ip, esManual = true)?.let {
+                    EstadoSala.aplicarRespuesta(id, it)
+                    pintarTarjeta(id)
+                }
+                return@launch
+            }
+
+            // 2. Respaldo de emergencia por ADB si el TV estaba en suspensión profunda
+            val cmdAdb = "am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion ENCENDER 2>/dev/null; input keyevent 224"
+            val resAdb = AdbManager.ejecutar(this@MainActivity, ip, cmdAdb, esAccionManual = true)
+            if (resAdb != null) {
+                EstadoSala.online[id] = true
+                pintarTarjeta(id)
+                Toast.makeText(this@MainActivity, "Despertando ${obtenerNombre(id)}...", Toast.LENGTH_SHORT).show()
+                delay(2500)
+                ClienteTvHttp.enviarAccion(ip, "HDMI1")
             } else {
                 Toast.makeText(this@MainActivity, "TV en reposo profundo (usa el control físico)", Toast.LENGTH_SHORT).show()
             }
@@ -1237,12 +1206,9 @@ class MainActivity : AppCompatActivity() {
             val ip = obtenerIp(id)
             val estabaEnLibre = EstadoSala.esLibre[id] == true
             if (estabaEnLibre) {
-                val cmd = "rm -f /sdcard/Download/sala_fin.txt /sdcard/Download/sala_pid.txt /sdcard/Download/sala_libre.txt; am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion CLEAR 2>/dev/null"
-                val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
-                if (res != null) {
-                    EstadoSala.online[id] = true
-                    EstadoSala.esLibre[id] = false
-                    EstadoSala.segundos[id] = 0
+                val resp = ClienteTvHttp.enviarAccion(ip, "CLEAR")
+                if (resp != null) {
+                    EstadoSala.aplicarRespuesta(id, resp)
                     setVentanaGracia(id, false)
                     pintarTarjeta(id)
                     Toast.makeText(this@MainActivity, "Tiempo Libre detenido en ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
@@ -1250,12 +1216,9 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this@MainActivity, "Sin conexión con ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
                 }
             } else {
-                val cmd = "rm -f /sdcard/Download/sala_fin.txt /sdcard/Download/sala_pid.txt; T=\$(date +%s); echo \$T > /sdcard/Download/sala_libre.txt; am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion ESPERA --el ts \$T 2>/dev/null"
-                val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
-                if (res != null) {
-                    EstadoSala.online[id] = true
-                    EstadoSala.esLibre[id] = true
-                    EstadoSala.segundos[id] = 0
+                val resp = ClienteTvHttp.enviarAccion(ip, "ESPERA")
+                if (resp != null) {
+                    EstadoSala.aplicarRespuesta(id, resp)
                     setVentanaGracia(id, true)
                     pintarTarjeta(id)
                     val acum = obtenerMinutosAcumulados(id)
@@ -1271,11 +1234,8 @@ class MainActivity : AppCompatActivity() {
     private fun apagarTvAhora(id: Int) {
         lifecycleScope.launch {
             val ip = obtenerIp(id)
-            val cmd = "rm -f /sdcard/Download/sala_fin.txt /sdcard/Download/sala_pid.txt /sdcard/Download/sala_libre.txt; am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion CLEAR 2>/dev/null; input keyevent 26"
-            val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
-            if (res != null) {
-                bloqueoEstadoEnergiaHasta[id] = System.currentTimeMillis() + 8000L
-                estadoEnergiaForzado[id] = false
+            val resp = ClienteTvHttp.enviarAccion(ip, "APAGAR")
+            if (resp != null) {
                 EstadoSala.online[id] = false
                 EstadoSala.esLibre[id] = false
                 EstadoSala.segundos[id] = 0
@@ -1291,18 +1251,13 @@ class MainActivity : AppCompatActivity() {
     private fun iniciarTiempoLibre(id: Int) {
         lifecycleScope.launch {
             val ip = obtenerIp(id)
-            val cmd = "rm -f /sdcard/Download/sala_fin.txt /sdcard/Download/sala_pid.txt; T=\$(date +%s); echo \$T > /sdcard/Download/sala_libre.txt; am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion LIBRE --el ts \$T 2>/dev/null"
-            val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
-            if (res != null) {
-                EstadoSala.online[id] = true
-                EstadoSala.esLibre[id] = true
-                EstadoSala.segundos[id] = 0
+            val resp = ClienteTvHttp.enviarAccion(ip, "LIBRE")
+            if (resp != null) {
+                EstadoSala.aplicarRespuesta(id, resp)
                 setVentanaGracia(id, false)
                 pintarTarjeta(id)
                 Toast.makeText(this@MainActivity, "⏱️ Tiempo Libre iniciado en ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
             } else {
-                EstadoSala.online[id] = false
-                pintarTarjeta(id)
                 Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
             }
         }
@@ -1312,33 +1267,24 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val ip = obtenerIp(id)
             val nombreEstacion = obtenerNombre(id)
-            val salida = AdbManager.ejecutar(
-                this@MainActivity,
-                ip,
-                "cat /sdcard/Download/sala_libre.txt 2>/dev/null; echo '|'; date +%s",
-                esAccionManual = true
-            )
-            if (salida == null) {
+            val resp = ClienteTvHttp.consultarEstado(ip, esManual = true)
+            if (resp == null) {
                 Toast.makeText(this@MainActivity, "$nombreEstacion sin conexión", Toast.LENGTH_SHORT).show()
                 return@launch
             }
 
-            val partes = salida.split("|")
-            val inicioLibre = partes.getOrNull(0)?.trim()?.toLongOrNull() ?: 0L
-            val ahora = partes.getOrNull(1)?.trim()?.toLongOrNull() ?: 0L
+            EstadoSala.aplicarRespuesta(id, resp)
             val minsPrevios = obtenerMinutosAcumulados(id)
             val esGracia = esVentanaGracia(id)
 
-            if (inicioLibre > 1700000000L && ahora >= inicioLibre) {
-                val segLibre = (ahora - inicioLibre).toInt()
+            if (resp.modo == "LIBRE" || resp.modo == "ESPERA") {
+                val segLibre = resp.segundos
                 val minCobroLibre = if (esGracia) 0 else redondearBloques15Min(segLibre)
                 val totalFinalMins = minsPrevios + minCobroLibre
                 val totalValor = calcularValorSesion(id, totalFinalMins)
 
                 if (totalFinalMins <= 0 && esGracia) {
-                    AdbManager.ejecutar(this@MainActivity, ip, "rm -f /sdcard/Download/sala_libre.txt /sdcard/Download/sala_fin.txt; am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion CLEAR 2>/dev/null", esAccionManual = true)
-                    EstadoSala.esLibre[id] = false
-                    EstadoSala.segundos[id] = 0
+                    ClienteTvHttp.enviarAccion(ip, "CLEAR")?.let { EstadoSala.aplicarRespuesta(id, it) }
                     limpiarMinutosAcumulados(id)
                     pintarTarjeta(id)
                     Toast.makeText(this@MainActivity, "Ventana de seguridad cerrada sin cobro pendiente", Toast.LENGTH_SHORT).show()
@@ -1362,10 +1308,8 @@ class MainActivity : AppCompatActivity() {
                     )
                     .setPositiveButton("Confirmar y Cerrar") { _, _ ->
                         lifecycleScope.launch {
-                            AdbManager.ejecutar(this@MainActivity, ip, "rm -f /sdcard/Download/sala_libre.txt /sdcard/Download/sala_fin.txt; am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion CLEAR 2>/dev/null", esAccionManual = true)
+                            ClienteTvHttp.enviarAccion(ip, "CLEAR")?.let { EstadoSala.aplicarRespuesta(id, it) }
                             HistorialManager.registrarCierre(this@MainActivity, id, nombreEstacion, totalFinalMins, totalValor)
-                            EstadoSala.esLibre[id] = false
-                            EstadoSala.segundos[id] = 0
                             limpiarMinutosAcumulados(id)
                             pintarTarjeta(id)
                             Toast.makeText(this@MainActivity, "✅ Registrado: ${formatearEnHoras(totalFinalMins)} • ${formatearMoneda(totalValor)}", Toast.LENGTH_LONG).show()
@@ -1387,10 +1331,8 @@ class MainActivity : AppCompatActivity() {
                     )
                     .setPositiveButton("Confirmar y Cerrar") { _, _ ->
                         lifecycleScope.launch {
-                            AdbManager.ejecutar(this@MainActivity, ip, "rm -f /sdcard/Download/sala_libre.txt /sdcard/Download/sala_fin.txt; am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion CLEAR 2>/dev/null", esAccionManual = true)
+                            ClienteTvHttp.enviarAccion(ip, "CLEAR")?.let { EstadoSala.aplicarRespuesta(id, it) }
                             HistorialManager.registrarCierre(this@MainActivity, id, nombreEstacion, minsPrevios, totalValor)
-                            EstadoSala.esLibre[id] = false
-                            EstadoSala.segundos[id] = 0
                             limpiarMinutosAcumulados(id)
                             pintarTarjeta(id)
                             Toast.makeText(this@MainActivity, "✅ Registrado: ${formatearEnHoras(minsPrevios)} • ${formatearMoneda(totalValor)}", Toast.LENGTH_LONG).show()
@@ -1407,49 +1349,21 @@ class MainActivity : AppCompatActivity() {
     private fun sumarTiempoTv(id: Int, minutosExtra: Int) {
         lifecycleScope.launch {
             val ip = obtenerIp(id)
-            val salida = AdbManager.ejecutar(
-                this@MainActivity,
-                ip,
-                "cat /sdcard/Download/sala_fin.txt 2>/dev/null; echo '|'; cat /sdcard/Download/sala_libre.txt 2>/dev/null; echo '|'; date +%s",
-                esAccionManual = true
-            )
-            if (salida == null) {
-                EstadoSala.online[id] = false
-                pintarTarjeta(id)
-                Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
-                return@launch
-            }
+            val estabaEnLibre = EstadoSala.esLibre[id] == true
+            val segYaJugadosEnLibre = if (estabaEnLibre) (EstadoSala.segundos[id] ?: 0) else 0
 
-            val partes = salida.split("|")
-            val finActual = partes.getOrNull(0)?.trim()?.toLongOrNull() ?: 0L
-            val inicioLibre = partes.getOrNull(1)?.trim()?.toLongOrNull() ?: 0L
-            val ahora = partes.getOrNull(2)?.trim()?.toLongOrNull() ?: 0L
-
-            val baseSegundos = if (ahora > 1700000000L && finActual > ahora) (finActual - ahora).toInt() else 0
-
-            val segYaJugadosEnLibre = if (ahora > 1700000000L && inicioLibre > 1700000000L && ahora >= inicioLibre) {
-                (ahora - inicioLibre).toInt()
-            } else {
-                0
-            }
-
-            val segSolicitados = minutosExtra * 60
-            val totalSeg = (baseSegundos + segSolicitados - segYaJugadosEnLibre).coerceAtLeast(0)
-
-            val cmd = "rm -f /sdcard/Download/sala_libre.txt; FIN=\$((\$(date +%s) + $totalSeg)); echo \$FIN > /sdcard/Download/sala_fin.txt; am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion TIMER --el ts \$FIN 2>/dev/null"
-            val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
-            if (res != null) {
+            val resp = ClienteTvHttp.enviarAccion(ip, "SUMAR", minutos = minutosExtra)
+            if (resp != null) {
                 if (minutosExtra > 1) {
                     sumarMinutosAcumulados(id, minutosExtra)
                 }
                 setVentanaGracia(id, false)
-                EstadoSala.online[id] = true
-                EstadoSala.esLibre[id] = false
-                EstadoSala.segundos[id] = totalSeg
+                EstadoSala.aplicarRespuesta(id, resp)
                 pintarTarjeta(id)
+
                 val acum = obtenerMinutosAcumulados(id)
                 val valorAcum = calcularValorSesion(id, acum)
-                val notaDescuento = if (segYaJugadosEnLibre >= 60) {
+                val notaDescuento = if (estabaEnLibre && segYaJugadosEnLibre >= 60) {
                     " (-${segYaJugadosEnLibre / 60}m ya jugados)"
                 } else {
                     ""
@@ -1459,6 +1373,8 @@ class MainActivity : AppCompatActivity() {
                     "+${minutosExtra}m$notaDescuento • Total: ${formatearEnHoras(acum)} (${formatearMoneda(valorAcum)})",
                     Toast.LENGTH_SHORT
                 ).show()
+            } else {
+                Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -1474,11 +1390,29 @@ class MainActivity : AppCompatActivity() {
         val txtTitulo = contenedorTvs.findViewWithTag<TextView>("titulo_$id") ?: return
         val txtSubEstado = contenedorTvs.findViewWithTag<TextView>("subip_$id")
         val btnEnergia = contenedorTvs.findViewWithTag<Button>("energia_$id")
+        val btnMute = contenedorTvs.findViewWithTag<TextView>("mute_$id")
+        val sliderVol = contenedorTvs.findViewWithTag<SeekBar>("vol_$id")
+        val txtVolPct = contenedorTvs.findViewWithTag<TextView>("voltxt_$id")
 
         txtTitulo.text = nombre
-        val encendido = estaEncendidoVisualmente(id)
 
-        if (!encendido) {
+        // Sincronizar UI de volumen y mute con el estado real reportado por el TV
+        val muteado = EstadoSala.mute[id] == true
+        btnMute?.apply {
+            text = if (muteado) "🔇" else "🔊"
+            background = crearFondoRedondeado(
+                if (muteado) "#451A1E" else "#1E293B",
+                10f,
+                if (muteado) "#EF4444" else "#334155"
+            )
+        }
+        val volActual = EstadoSala.volumen[id]
+        if (volActual != null && !usuarioArrastrandoVolumen.contains(id)) {
+            sliderVol?.progress = volActual
+            txtVolPct?.text = "$volActual%"
+        }
+
+        if (EstadoSala.online[id] != true) {
             puntoEstado?.background = crearFondoRedondeado("#EF4444", 10f)
             txtSubEstado?.text = if (bloqueada) "Apagado • 🔒 Bloqueada" else "Apagado"
             txtReloj.text = "00:00:00"
