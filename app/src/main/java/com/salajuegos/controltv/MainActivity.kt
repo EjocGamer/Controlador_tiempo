@@ -2,7 +2,6 @@ package com.salajuegos.controltv
 
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -26,9 +25,6 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var contenedorTvs: LinearLayout
     private val tarjetasExpandidas = HashSet<Int>()
-    private val usuarioArrastrandoVolumen = HashSet<Int>()
-    private val jobsVolumenDebounce = HashMap<Int, Job>()
-    private val protegerVolumenHasta = HashMap<Int, Long>()
     private val protegerEnergiaHasta = HashMap<Int, Long>()
     private val estadoEnergiaEsperado = HashMap<Int, Boolean>()
 
@@ -239,7 +235,6 @@ class MainActivity : AppCompatActivity() {
         EstadoSala.mute.remove(id)
         EstadoSala.volumen.remove(id)
         tarjetasExpandidas.remove(id)
-        protegerVolumenHasta.remove(id)
         protegerEnergiaHasta.remove(id)
         estadoEnergiaEsperado.remove(id)
 
@@ -638,79 +633,54 @@ class MainActivity : AppCompatActivity() {
             filaAcciones.addView(btnRuido)
             filaAcciones.addView(btnEnergiaUnico)
 
-            // Barra inferior de volumen nativo en tiempo real: [Mute] + [SeekBar] + [%]
+            // Barra inferior de audio directo: [Vol -] [Mute / Sonido] [Vol +]
             val filaVolumen = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(2), dp(2), dp(2), dp(2))
+                setPadding(0, dp(2), 0, dp(2))
+            }
+
+            val btnVolMenos = crearPillBoton("🔉  Vol -", "#1E293B", 13f, "#334155", 12f).apply {
+                setTextColor(Color.parseColor("#E2E8F0"))
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(0, 0, dp(6), 0)
+                }
+                setOnClickListener { cambiarVolumenHardware(i, subir = false) }
             }
 
             val estaMuteado = EstadoSala.mute[i] == true
-            val btnMuteIcono = TextView(this).apply {
-                text = if (estaMuteado) "🔇" else "🔊"
-                textSize = 17f
-                gravity = Gravity.CENTER
-                background = crearFondoRedondeado(
-                    if (estaMuteado) "#451A1E" else "#1E293B",
-                    10f,
-                    if (estaMuteado) "#EF4444" else "#334155"
-                )
-                setPadding(dp(10), dp(6), dp(10), dp(6))
+            val btnMute = crearPillBoton(
+                if (estaMuteado) "🔇  Mute" else "🔊  Sonido",
+                if (estaMuteado) "#451A1E" else "#1E293B",
+                13f,
+                if (estaMuteado) "#EF4444" else "#334155",
+                12f
+            ).apply {
+                setTextColor(if (estaMuteado) Color.parseColor("#FCA5A5") else Color.parseColor("#E2E8F0"))
+                minHeight = dp(42)
+                minimumHeight = dp(42)
                 tag = "mute_$i"
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(0, 0, dp(10), 0) }
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(4), 0, dp(4), 0)
+                }
                 setOnClickListener { alternarMuteTv(i) }
             }
 
-            val volInicial = EstadoSala.volumen[i] ?: 50
-            val txtPorcentajeVol = TextView(this).apply {
-                text = "$volInicial%"
-                textSize = 12.5f
-                setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-                setTextColor(Color.parseColor("#94A3B8"))
-                gravity = Gravity.END
-                tag = "voltxt_$i"
-                layoutParams = LinearLayout.LayoutParams(dp(40), LinearLayout.LayoutParams.WRAP_CONTENT)
-            }
-
-            val sliderVolumen = SeekBar(this).apply {
-                max = 100
-                progress = volInicial
-                tag = "vol_$i"
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    progressTintList = ColorStateList.valueOf(Color.parseColor("#38BDF8"))
-                    thumbTintList = ColorStateList.valueOf(Color.parseColor("#E2E8F0"))
+            val btnVolMas = crearPillBoton("🔊  Vol +", "#1E293B", 13f, "#334155", 12f).apply {
+                setTextColor(Color.parseColor("#E2E8F0"))
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(6), 0, 0, 0)
                 }
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onStartTrackingTouch(seekBar: SeekBar?) {
-                        usuarioArrastrandoVolumen.add(i)
-                    }
-
-                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                        if (!fromUser) return
-                        txtPorcentajeVol.text = "$progress%"
-                        jobsVolumenDebounce[i]?.cancel()
-                        jobsVolumenDebounce[i] = lifecycleScope.launch {
-                            delay(90)
-                            establecerVolumenEnVivo(i, progress, finalizar = false)
-                        }
-                    }
-
-                    override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                        jobsVolumenDebounce[i]?.cancel()
-                        val porcentajeFinal = seekBar?.progress ?: 50
-                        txtPorcentajeVol.text = "$porcentajeFinal%"
-                        establecerVolumenEnVivo(i, porcentajeFinal, finalizar = true)
-                    }
-                })
+                setOnClickListener { cambiarVolumenHardware(i, subir = true) }
             }
 
-            filaVolumen.addView(btnMuteIcono)
-            filaVolumen.addView(sliderVolumen)
-            filaVolumen.addView(txtPorcentajeVol)
+            filaVolumen.addView(btnVolMenos)
+            filaVolumen.addView(btnMute)
+            filaVolumen.addView(btnVolMas)
 
             panelDesplegable.addView(barraHerramientas)
             panelDesplegable.addView(filaTiempos1)
@@ -740,7 +710,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== CONTROL DE VOLUMEN EN VIVO Y MUTE ====================
+    // ==================== CONTROL DE AUDIO ====================
 
     private fun alternarMuteTv(id: Int) {
         lifecycleScope.launch {
@@ -754,25 +724,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun establecerVolumenEnVivo(id: Int, porcentaje: Int, finalizar: Boolean) {
-        EstadoSala.volumen[id] = porcentaje
-        protegerVolumenHasta[id] = System.currentTimeMillis() + 3000L
-
+    private fun cambiarVolumenHardware(id: Int, subir: Boolean) {
         lifecycleScope.launch {
-            val resp = ClienteTvHttp.enviarAccion(obtenerIp(id), "VOL_SET", porcentaje = porcentaje)
-            if (finalizar) {
-                usuarioArrastrandoVolumen.remove(id)
-            }
-            if (resp != null) {
-                val volResp = if (System.currentTimeMillis() < (protegerVolumenHasta[id] ?: 0L)) {
-                    porcentaje
-                } else {
-                    resp.volumen
-                }
-                EstadoSala.aplicarRespuesta(id, resp.copy(volumen = volResp))
-                pintarTarjeta(id)
-            } else if (finalizar) {
-                Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
+            val ip = obtenerIp(id)
+            val keyCode = if (subir) 24 else 25
+            val res = AdbManager.ejecutar(
+                this@MainActivity,
+                ip,
+                "input keyevent $keyCode && input keyevent $keyCode",
+                esAccionManual = true
+            )
+            if (res == null) {
+                ClienteTvHttp.enviarAccion(ip, if (subir) "VOL_UP" else "VOL_DOWN")
             }
         }
     }
@@ -1377,22 +1340,20 @@ class MainActivity : AppCompatActivity() {
     private fun encenderTv(id: Int) {
         lifecycleScope.launch {
             val ip = obtenerIp(id)
-            protegerEnergiaHasta[id] = System.currentTimeMillis() + 6000L
+            protegerEnergiaHasta[id] = System.currentTimeMillis() + 8000L
             estadoEnergiaEsperado[id] = true
             EstadoSala.online[id] = true
             pintarTarjeta(id)
 
-            val respHttp = ClienteTvHttp.enviarAccion(ip, "ENCENDER")
-            val resAdb = AdbManager.ejecutar(this@MainActivity, ip, "input keyevent 224", esAccionManual = true)
+            ClienteTvHttp.enviarAccion(ip, "ENCENDER")
 
-            if (respHttp != null || resAdb != null) {
-                Toast.makeText(this@MainActivity, "Encendiendo ${obtenerNombre(id)} (HDMI 1)...", Toast.LENGTH_SHORT).show()
-                delay(2400)
+            val cmd = "am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion PERMITIR 2>/dev/null; input keyevent 224"
+            val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
+            if (res != null) {
+                Toast.makeText(this@MainActivity, "Encendiendo ${obtenerNombre(id)}...", Toast.LENGTH_SHORT).show()
+                delay(3200)
                 ClienteTvHttp.enviarAccion(ip, "HDMI1")
-                ClienteTvHttp.consultarEstado(ip, esManual = true)?.let {
-                    EstadoSala.aplicarRespuesta(id, it)
-                    pintarTarjeta(id)
-                }
+                AdbManager.cambiarAHdmiUniversal(this@MainActivity, ip)
             } else {
                 protegerEnergiaHasta.remove(id)
                 EstadoSala.online[id] = false
@@ -1435,7 +1396,7 @@ class MainActivity : AppCompatActivity() {
     private fun apagarTvAhora(id: Int) {
         lifecycleScope.launch {
             val ip = obtenerIp(id)
-            protegerEnergiaHasta[id] = System.currentTimeMillis() + 6000L
+            protegerEnergiaHasta[id] = System.currentTimeMillis() + 8000L
             estadoEnergiaEsperado[id] = false
             EstadoSala.online[id] = false
             EstadoSala.esLibre[id] = false
@@ -1443,15 +1404,11 @@ class MainActivity : AppCompatActivity() {
             limpiarMinutosAcumulados(id)
             pintarTarjeta(id)
 
-            val respHttp = ClienteTvHttp.enviarAccion(ip, "CLEAR")
-            val resAdb = AdbManager.ejecutar(
-                this@MainActivity,
-                ip,
-                "input keyevent 223 || input keyevent 26",
-                esAccionManual = true
-            )
+            ClienteTvHttp.enviarAccion(ip, "CLEAR")
 
-            if (respHttp != null || resAdb != null) {
+            val cmd = "rm -f /sdcard/Download/sala_fin.txt /sdcard/Download/sala_pid.txt /sdcard/Download/sala_libre.txt; am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion CLEAR 2>/dev/null; input keyevent 26"
+            val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
+            if (res != null) {
                 Toast.makeText(this@MainActivity, "Apagando ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
             } else {
                 protegerEnergiaHasta.remove(id)
@@ -1602,27 +1559,19 @@ class MainActivity : AppCompatActivity() {
         val txtTitulo = contenedorTvs.findViewWithTag<TextView>("titulo_$id") ?: return
         val txtSubEstado = contenedorTvs.findViewWithTag<TextView>("subip_$id")
         val btnEnergia = contenedorTvs.findViewWithTag<Button>("energia_$id")
-        val btnMute = contenedorTvs.findViewWithTag<TextView>("mute_$id")
-        val sliderVol = contenedorTvs.findViewWithTag<SeekBar>("vol_$id")
-        val txtVolPct = contenedorTvs.findViewWithTag<TextView>("voltxt_$id")
+        val btnMute = contenedorTvs.findViewWithTag<Button>("mute_$id")
 
         txtTitulo.text = nombre
 
         val muteado = EstadoSala.mute[id] == true
         btnMute?.apply {
-            text = if (muteado) "🔇" else "🔊"
+            text = if (muteado) "🔇  Mute" else "🔊  Sonido"
             background = crearFondoRedondeado(
                 if (muteado) "#451A1E" else "#1E293B",
-                10f,
+                12f,
                 if (muteado) "#EF4444" else "#334155"
             )
-        }
-        val volActual = EstadoSala.volumen[id]
-        val bloqueoVol = usuarioArrastrandoVolumen.contains(id) ||
-            System.currentTimeMillis() < (protegerVolumenHasta[id] ?: 0L)
-        if (volActual != null && !bloqueoVol) {
-            sliderVol?.progress = volActual
-            txtVolPct?.text = "$volActual%"
+            setTextColor(if (muteado) Color.parseColor("#FCA5A5") else Color.parseColor("#E2E8F0"))
         }
 
         val encendidoReal = if (System.currentTimeMillis() < (protegerEnergiaHasta[id] ?: 0L)) {
