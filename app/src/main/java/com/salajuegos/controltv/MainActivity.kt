@@ -647,7 +647,7 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     setMargins(0, 0, dp(6), 0)
                 }
-                setOnClickListener { cambiarVolumenHardware(i, subir = false) }
+                setOnClickListener { ajustarVolumenPaso(i, subir = false) }
             }
 
             val estaMuteado = EstadoSala.mute[i] == true
@@ -675,7 +675,7 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     setMargins(dp(6), 0, 0, 0)
                 }
-                setOnClickListener { cambiarVolumenHardware(i, subir = true) }
+                setOnClickListener { ajustarVolumenPaso(i, subir = true) }
             }
 
             filaVolumen.addView(btnVolMenos)
@@ -724,18 +724,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun cambiarVolumenHardware(id: Int, subir: Boolean) {
-        lifecycleScope.launch {
-            val ip = obtenerIp(id)
-            val keyCode = if (subir) 24 else 25
-            val res = AdbManager.ejecutar(
-                this@MainActivity,
-                ip,
-                "input keyevent $keyCode && input keyevent $keyCode",
-                esAccionManual = true
-            )
-            if (res == null) {
-                ClienteTvHttp.enviarAccion(ip, if (subir) "VOL_UP" else "VOL_DOWN")
+    private fun ajustarVolumenPaso(id: Int, subir: Boolean) {
+    lifecycleScope.launch {
+        val accion = if (subir) "VOL_UP" else "VOL_DOWN"
+        val resp = ClienteTvHttp.enviarAccion(obtenerIp(id), accion)
+        if (resp != null) {
+            EstadoSala.aplicarRespuesta(id, resp)
             }
         }
     }
