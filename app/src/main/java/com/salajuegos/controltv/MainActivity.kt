@@ -275,7 +275,7 @@ class MainActivity : AppCompatActivity() {
     private fun formatearEnHoras(totalMins: Int): String {
         if (totalMins <= 0) return "0h"
         val h = totalMins / 60
-        val m = totalMinutos % 60
+        val m = totalMins % 60
         return when {
             h == 0 -> "${m}m"
             m == 0 -> "${h}h"
@@ -809,30 +809,21 @@ class MainActivity : AppCompatActivity() {
             releaseCelular = defCelular.await()
             releaseOverlay = defOverlay.await()
 
-            val tagCel = if (releaseCelular?.urlApk?.isNotBlank() == true) {
-                releaseCelular!!.versionTag
-            } else {
-                releaseCelular?.errorDetalle ?: "No disponible"
-            }
-            val tagTv = if (releaseOverlay?.urlApk?.isNotBlank() == true) {
-                releaseOverlay!!.versionTag
-            } else {
-                releaseOverlay?.errorDetalle ?: "No disponible"
-            }
+            val tagCel = releaseCelular?.versionTag ?: "No disponible"
+            val tagTv = releaseOverlay?.versionTag ?: "No disponible"
             txtEstadoGeneral.text = "Última versión disponible:\n• App Celular: $tagCel\n• Overlay TVs: $tagTv"
 
-            if (releaseCelular?.urlApk?.isNotBlank() == true) {
+            if (releaseCelular != null) {
                 btnActualizarCelular.isEnabled = true
                 btnActualizarCelular.alpha = 1.0f
                 btnActualizarCelular.text = "📱  Instalar App Celular ($tagCel)"
             }
 
-            if (releaseOverlay?.urlApk?.isNotBlank() == true) {
+            if (releaseOverlay != null) {
                 btnActualizarTvs.isEnabled = true
                 btnActualizarTvs.alpha = 1.0f
                 btnActualizarTvs.text = "📺  Actualizar Estaciones ($tagTv)"
             }
-        }
 
         btnActualizarCelular.setOnClickListener {
             val info = releaseCelular ?: return@setOnClickListener
