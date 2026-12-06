@@ -84,6 +84,54 @@ object AdbManager {
             }
         }
     }
+    
+    suspend fun instalarApkRemoto(context: Context, ip: String, apkLocal: File): Boolean = withContext(Dispatchers.IO) {
+        val mutex = candadosPorIp.getOrPut(ip) { Mutex() }
+        mutex.withLock {
+            var socket: Socket? = null
+            var conn: AdbConnection? = null
+            try {
+                socket = Socket().apply {
+                    tcpNoDelay = true
+                    soTimeout = 15000
+                    connect(InetSocketAddress(ip, 5555), 2500)
+                }
+                conn = AdbConnection.create(socket, obtenerCrypto(context))
+                conn.connect()
+
+                // 1. Transferir el APK al TV vía shell base64/cat
+                val rutaRemota = "/data/local/tmp/ejoc_update.apk"
+                val bytesApk = apkLocal.readBytes()
+                val base64Str = Base64.encodeToString(bytesApk, Base64.NO_WRAP)
+
+                val streamSubida = conn.open("shell:rm -f $rutaRemota; base64 -d > $rutaRemota")
+                val chunkSize = 16384
+                var offset = 0
+                while (offset < base64Str.length) {
+                    val end = minOf(offset + chunkSize, base64Str.length)
+                    streamSubida.write(base64Str.substring(offset, end).toByteArray())
+                    offset = end
+                }
+                streamSubida.close()
+
+                // 2. Instalar sobre la versión actual (-r reemplaza conservando permisos de Overlay)
+                val streamInstall = conn.open("shell:pm install -r -g $rutaRemota && rm -f $rutaRemota && am startservice -n com.salajuegos.ejocoverlay/.OverlayService")
+                val salida = StringBuilder()
+                while (!streamInstall.isClosed) {
+                    try {
+                        val b = streamInstall.read()
+                        if (b != null) salida.append(String(b))
+                    } catch (_: Exception) { break }
+                }
+                salida.toString().contains("Success", ignoreCase = true)
+            } catch (_: Exception) {
+                false
+            } finally {
+                try { conn?.close() } catch (_: Exception) {}
+                try { socket?.close() } catch (_: Exception) {}
+            }
+        }
+    }
 
     suspend fun cambiarAHdmiUniversal(
         context: Context,
