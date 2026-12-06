@@ -12,8 +12,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         maven { url "https://maven-central.storage-download.googleapis.com/maven2" }
+        maven { url "https://jitpack.io" }
         mavenCentral()
     }
 }
-rootProject.name = "ControlSalaTV"
-include ':app'
