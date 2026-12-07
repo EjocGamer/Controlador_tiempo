@@ -1,12 +1,16 @@
 package com.salajuegos.controltv
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
 
 data class RespuestaTv(
     val ok: Boolean,
@@ -20,15 +24,21 @@ data class RespuestaTv(
 
 object ClienteTvHttp {
     private const val PUERTO_TV = 8765
+    private val candadosPorIp = ConcurrentHashMap<String, Mutex>()
+
+    private fun obtenerMutex(ip: String): Mutex {
+        return candadosPorIp.getOrPut(ip) { Mutex() }
+    }
 
     suspend fun consultarEstado(ip: String, esManual: Boolean = false): RespuestaTv? =
         withContext(Dispatchers.IO) {
-            ejecutarHttp(
+            ejecutarConReintento(
                 ip = ip,
                 ruta = "/estado",
                 metodo = "GET",
                 payload = null,
-                timeoutMs = if (esManual) 750 else 500
+                intentos = if (esManual) 3 else 2,
+                timeoutMs = if (esManual) 2800 else 2200
             )
         }
 
@@ -45,16 +55,45 @@ object ClienteTvHttp {
             if (porcentaje in 0..100) put("porcentaje", porcentaje)
             if (ts > 0L) put("ts", ts)
         }
-        ejecutarHttp(
+        ejecutarConReintento(
             ip = ip,
             ruta = "/accion",
             metodo = "POST",
             payload = json.toString(),
-            timeoutMs = 850
+            intentos = 3,
+            timeoutMs = 2800
         )
     }
 
-    private fun ejecutarHttp(
+    private suspend fun ejecutarConReintento(
+        ip: String,
+        ruta: String,
+        metodo: String,
+        payload: String?,
+        intentos: Int,
+        timeoutMs: Int
+    ): RespuestaTv? {
+        return obtenerMutex(ip).withLock {
+            for (intento in 1..intentos) {
+                val respuesta = ejecutarHttpUnico(
+                    ip = ip,
+                    ruta = ruta,
+                    metodo = metodo,
+                    payload = payload,
+                    timeoutMs = timeoutMs
+                )
+                if (respuesta != null) {
+                    return@withLock respuesta
+                }
+                if (intento < intentos) {
+                    delay(250L * intento)
+                }
+            }
+            null
+        }
+    }
+
+    private fun ejecutarHttpUnico(
         ip: String,
         ruta: String,
         metodo: String,
