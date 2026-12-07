@@ -47,13 +47,15 @@ object ClienteTvHttp {
         accion: String,
         minutos: Int = 0,
         porcentaje: Int = -1,
-        ts: Long = 0L
+        ts: Long = 0L,
+        url: String = ""
     ): RespuestaTv? = withContext(Dispatchers.IO) {
         val json = JSONObject().apply {
             put("accion", accion)
             if (minutos != 0) put("minutos", minutos)
             if (porcentaje in 0..100) put("porcentaje", porcentaje)
             if (ts > 0L) put("ts", ts)
+            if (url.isNotBlank()) put("url", url)
         }
         ejecutarConReintento(
             ip = ip,
