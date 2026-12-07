@@ -215,6 +215,7 @@ class MainActivity : AppCompatActivity() {
         val actuales = EstadoSala.obtenerIdsEstaciones(this).toMutableList()
         actuales.remove(id)
         EstadoSala.guardarIdsEstaciones(this, actuales)
+        EstadoSala.esEspera.remove(id)
 
         getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).edit()
             .remove("nombre_$id")
@@ -287,7 +288,8 @@ class MainActivity : AppCompatActivity() {
         getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getBoolean("bloqueada_$id", false)
 
     private fun esVentanaGracia(id: Int): Boolean =
-        getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getBoolean("libre_es_gracia_$id", false)
+        EstadoSala.esEspera[id] ?: getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getBoolean("libre_es_gracia_$id", false)
+
 
     private fun setVentanaGracia(id: Int, esGracia: Boolean) {
         getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).edit()
@@ -1158,8 +1160,9 @@ class MainActivity : AppCompatActivity() {
     private fun sincronizarAhoraEnParalelo() {
         lifecycleScope.launch {
             val ids = EstadoSala.obtenerIdsEstaciones(this@MainActivity)
-            ids.map { id ->
+            ids.mapIndexed { index, id ->
                 async {
+                    if (index > 0) delay(index * 60L)
                     val resp = ClienteTvHttp.consultarEstado(obtenerIp(id), esManual = true)
                     if (resp != null) {
                         EstadoSala.aplicarRespuesta(id, resp)
@@ -1171,6 +1174,7 @@ class MainActivity : AppCompatActivity() {
             }.awaitAll()
         }
     }
+
 
     private fun mostrarDialogoNuevaEstacion() {
         val ids = EstadoSala.obtenerIdsEstaciones(this)
@@ -1341,7 +1345,7 @@ class MainActivity : AppCompatActivity() {
 
             ClienteTvHttp.enviarAccion(ip, "ENCENDER")
 
-            val cmd = "am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion PERMITIR 2>/dev/null; input keyevent 224"
+            val cmd = "(am start-foreground-service -n com.salajuegos.ejocoverlay/.OverlayService --es accion PERMITIR || am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion PERMITIR) 2>/dev/null; input keyevent 224"
             val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
             if (res != null) {
                 Toast.makeText(this@MainActivity, "Encendiendo ${obtenerNombre(id)}...", Toast.LENGTH_SHORT).show()
@@ -1398,7 +1402,7 @@ class MainActivity : AppCompatActivity() {
             limpiarMinutosAcumulados(id)
             pintarTarjeta(id)
 
-            val cmd = "rm -f /sdcard/Download/sala_fin.txt /sdcard/Download/sala_pid.txt /sdcard/Download/sala_libre.txt; am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion CLEAR 2>/dev/null; input keyevent 26"
+            val cmd = "rm -f /sdcard/Download/sala_fin.txt /sdcard/Download/sala_pid.txt /sdcard/Download/sala_libre.txt; (am start-foreground-service -n com.salajuegos.ejocoverlay/.OverlayService --es accion CLEAR || am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion CLEAR) 2>/dev/null; input keyevent 26"
             val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
             if (res != null) {
                 Toast.makeText(this@MainActivity, "Apagando ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
