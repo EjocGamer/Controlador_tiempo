@@ -215,7 +215,6 @@ class MainActivity : AppCompatActivity() {
         val actuales = EstadoSala.obtenerIdsEstaciones(this).toMutableList()
         actuales.remove(id)
         EstadoSala.guardarIdsEstaciones(this, actuales)
-        EstadoSala.esEspera.remove(id)
 
         getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).edit()
             .remove("nombre_$id")
@@ -233,6 +232,7 @@ class MainActivity : AppCompatActivity() {
         EstadoSala.online.remove(id)
         EstadoSala.segundos.remove(id)
         EstadoSala.esLibre.remove(id)
+        EstadoSala.esEspera.remove(id)
         EstadoSala.mute.remove(id)
         EstadoSala.volumen.remove(id)
         tarjetasExpandidas.remove(id)
@@ -290,8 +290,8 @@ class MainActivity : AppCompatActivity() {
     private fun esVentanaGracia(id: Int): Boolean =
         EstadoSala.esEspera[id] ?: getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).getBoolean("libre_es_gracia_$id", false)
 
-
     private fun setVentanaGracia(id: Int, esGracia: Boolean) {
+        EstadoSala.esEspera[id] = esGracia
         getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).edit()
             .putBoolean("libre_es_gracia_$id", esGracia)
             .apply()
@@ -307,6 +307,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun limpiarMinutosAcumulados(id: Int) {
+        EstadoSala.esEspera[id] = false
         getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).edit()
             .putInt("mins_acumulados_$id", 0)
             .putBoolean("libre_es_gracia_$id", false)
@@ -863,38 +864,29 @@ class MainActivity : AppCompatActivity() {
             btnActualizarCelular.isEnabled = false
             btnActualizarTvs.isEnabled = false
             txtDetalleTvs.visibility = View.VISIBLE
-            txtDetalleTvs.text = "Descargando ${info.versionTag} a caché local..."
 
             lifecycleScope.launch {
-                val apkOverlay = ActualizadorOta.descargarApk(
-                    this@MainActivity,
-                    info.urlApk,
-                    "ejoc_overlay_${info.versionTag}.apk"
-                )
-
-                if (apkOverlay == null) {
-                    txtDetalleTvs.text = "❌ No se pudo descargar el APK de EjocOverlay."
-                    btnActualizarCelular.isEnabled = releaseCelular != null
-                    btnActualizarTvs.isEnabled = true
-                    return@launch
-                }
-
                 val estadosPorId = ConcurrentHashMap<Int, String>()
-                ids.forEach { id -> estadosPorId[id] = "⏳ ${obtenerNombre(id)}: enviando..." }
+                ids.forEach { id -> estadosPorId[id] = "⏳ ${obtenerNombre(id)}: enviando orden OTA..." }
 
                 fun refrescarLogTvs() {
                     txtDetalleTvs.text = ids.joinToString("\n") { id -> estadosPorId[id] ?: "" }
                 }
                 refrescarLogTvs()
 
-                ids.map { id ->
+                ids.mapIndexed { index, id ->
                     async {
+                        if (index > 0) delay(index * 80L)
                         val ip = obtenerIp(id)
-                        val exito = AdbManager.instalarApkRemoto(this@MainActivity, ip, apkOverlay)
-                        estadosPorId[id] = if (exito) {
-                            "✅ ${obtenerNombre(id)} ($ip): Actualizado"
+                        val resp = ClienteTvHttp.enviarAccion(
+                            ip = ip,
+                            accion = "ACTUALIZAR_OTA",
+                            url = info.urlApk
+                        )
+                        estadosPorId[id] = if (resp != null) {
+                            "✅ ${obtenerNombre(id)} ($ip): Descargando e instalando..."
                         } else {
-                            "❌ ${obtenerNombre(id)} ($ip): Sin respuesta ADB"
+                            "❌ ${obtenerNombre(id)} ($ip): TV sin conexión"
                         }
                         withContext(Dispatchers.Main) { refrescarLogTvs() }
                     }
@@ -902,7 +894,7 @@ class MainActivity : AppCompatActivity() {
 
                 btnActualizarCelular.isEnabled = releaseCelular != null
                 btnActualizarTvs.isEnabled = true
-                Toast.makeText(this@MainActivity, "Proceso de actualización de TVs finalizado", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Orden OTA enviada a todas las estaciones", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -1175,7 +1167,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-
     private fun mostrarDialogoNuevaEstacion() {
         val ids = EstadoSala.obtenerIdsEstaciones(this)
         val nuevoId = (ids.maxOrNull() ?: 0) + 1
@@ -1398,6 +1389,7 @@ class MainActivity : AppCompatActivity() {
             estadoEnergiaEsperado[id] = false
             EstadoSala.online[id] = false
             EstadoSala.esLibre[id] = false
+            EstadoSala.esEspera[id] = false
             EstadoSala.segundos[id] = 0
             limpiarMinutosAcumulados(id)
             pintarTarjeta(id)
