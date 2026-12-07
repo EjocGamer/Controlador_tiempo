@@ -54,8 +54,10 @@ class VigilanteService : Service() {
             val prefs = getSharedPreferences("sala_tvs", Context.MODE_PRIVATE)
             while (isActive) {
                 val ids = EstadoSala.obtenerIdsEstaciones(this@VigilanteService)
-                ids.map { id ->
+                ids.mapIndexed { index, id ->
                     async {
+                        // Escalonamiento de 80 ms para evitar ráfagas simultáneas en Wi-Fi
+                        if (index > 0) delay(index * 80L)
                         val ip = prefs.getString("ip_$id", "192.168.1.${100 + id}") ?: "192.168.1.${100 + id}"
                         val resp = ClienteTvHttp.consultarEstado(ip, esManual = false)
                         if (resp != null) {
@@ -71,7 +73,15 @@ class VigilanteService : Service() {
                     }
                 }.awaitAll()
 
-                val intervalo = if (EstadoSala.appEnPrimerPlano) 2500L else 8000L
+                val haySesionActiva = ids.any { id ->
+                    EstadoSala.online[id] == true && ((EstadoSala.segundos[id] ?: 0) > 0 || EstadoSala.esLibre[id] == true)
+                }
+
+                val intervalo = when {
+                    EstadoSala.appEnPrimerPlano -> 3000L
+                    haySesionActiva -> 8000L
+                    else -> 15000L
+                }
                 delay(intervalo)
             }
         }
@@ -90,6 +100,7 @@ object EstadoSala {
     val online = ConcurrentHashMap<Int, Boolean>()
     val segundos = ConcurrentHashMap<Int, Int>()
     val esLibre = ConcurrentHashMap<Int, Boolean>()
+    val esEspera = ConcurrentHashMap<Int, Boolean>()
     val mute = ConcurrentHashMap<Int, Boolean>()
     val volumen = ConcurrentHashMap<Int, Int>()
 
@@ -101,16 +112,24 @@ object EstadoSala {
         mute[id] = resp.mute
         volumen[id] = resp.volumen
         when (resp.modo) {
-            "LIBRE", "ESPERA" -> {
+            "ESPERA" -> {
                 esLibre[id] = true
+                esEspera[id] = true
+                segundos[id] = resp.segundos
+            }
+            "LIBRE" -> {
+                esLibre[id] = true
+                esEspera[id] = false
                 segundos[id] = resp.segundos
             }
             "TIMER" -> {
                 esLibre[id] = false
+                esEspera[id] = false
                 segundos[id] = resp.segundos
             }
             else -> {
                 esLibre[id] = false
+                esEspera[id] = false
                 segundos[id] = 0
             }
         }
