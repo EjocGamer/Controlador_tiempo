@@ -56,9 +56,11 @@ object AdbManager {
             var socket: Socket? = null
             var conn: AdbConnection? = null
             try {
-                socket = Socket()
-                socket.soTimeout = 2000
-                socket.connect(InetSocketAddress(ip, 5555), 1400)
+                socket = Socket().apply {
+                    tcpNoDelay = true
+                    soTimeout = 3000
+                    connect(InetSocketAddress(ip, 5555), 1800)
+                }
                 conn = AdbConnection.create(socket, obtenerCrypto(context))
                 conn.connect()
 
@@ -84,7 +86,7 @@ object AdbManager {
             }
         }
     }
-    
+
     suspend fun instalarApkRemoto(context: Context, ip: String, apkLocal: File): Boolean = withContext(Dispatchers.IO) {
         val mutex = candadosPorIp.getOrPut(ip) { Mutex() }
         mutex.withLock {
@@ -93,37 +95,57 @@ object AdbManager {
             try {
                 socket = Socket().apply {
                     tcpNoDelay = true
-                    soTimeout = 15000
-                    connect(InetSocketAddress(ip, 5555), 2500)
+                    soTimeout = 25000
+                    connect(InetSocketAddress(ip, 5555), 3000)
                 }
                 conn = AdbConnection.create(socket, obtenerCrypto(context))
                 conn.connect()
 
-                // 1. Transferir el APK al TV vía shell base64/cat
                 val rutaRemota = "/data/local/tmp/ejoc_update.apk"
                 val bytesApk = apkLocal.readBytes()
-                val base64Str = Base64.encodeToString(bytesApk, Base64.NO_WRAP)
+                val tamanoEsperado = bytesApk.size
 
-                val streamSubida = conn.open("shell:rm -f $rutaRemota; base64 -d > $rutaRemota")
-                val chunkSize = 16384
+                // 1. Limpiar archivo previo
+                val streamClean = conn.open("shell:rm -f $rutaRemota && echo CLEAN_OK")
+                leerStreamCompleto(streamClean)
+
+                // 2. Subir APK por bloques Base64 con delimitador EOF explícito (evita truncado al cerrar stream)
+                val base64Str = Base64.encodeToString(bytesApk, Base64.NO_WRAP)
+                val streamSubida = conn.open("shell:base64 -d > $rutaRemota")
+                val chunkSize = 8192
                 var offset = 0
                 while (offset < base64Str.length) {
                     val end = minOf(offset + chunkSize, base64Str.length)
-                    streamSubida.write(base64Str.substring(offset, end).toByteArray())
+                    streamSubida.write(base64Str.substring(offset, end).toByteArray(Charsets.UTF_8))
                     offset = end
+                    // Pequeña pausa cada 128 KB para no saturar el buffer del daemon adbd del TV
+                    if (offset % (chunkSize * 16) == 0) {
+                        delay(15)
+                    }
                 }
-                streamSubida.close()
+                // Salto de línea final para vaciar el decodificador base64 del TV antes de cerrar
+                streamSubida.write("\n".toByteArray(Charsets.UTF_8))
+                delay(400)
+                try { streamSubida.close() } catch (_: Exception) {}
 
-                // 2. Instalar sobre la versión actual (-r reemplaza conservando permisos de Overlay)
-                val streamInstall = conn.open("shell:pm install -r -g $rutaRemota && rm -f $rutaRemota && am startservice -n com.salajuegos.ejocoverlay/.OverlayService")
-                val salida = StringBuilder()
-                while (!streamInstall.isClosed) {
-                    try {
-                        val b = streamInstall.read()
-                        if (b != null) salida.append(String(b))
-                    } catch (_: Exception) { break }
+                // 3. Verificar integridad de tamaño en el TV antes de instalar
+                val streamCheck = conn.open("shell:wc -c < $rutaRemota")
+                val tamanoRemoto = leerStreamCompleto(streamCheck).trim().toIntOrNull() ?: 0
+                if (tamanoRemoto != tamanoEsperado) {
+                    return@withContext false
                 }
-                salida.toString().contains("Success", ignoreCase = true)
+
+                // 4. Instalar APK (-r reemplaza, -g otorga permisos) y levantar ForegroundService en Android 8+
+                val cmdInstalar =
+                    "pm install -r -g $rutaRemota && " +
+                    "rm -f $rutaRemota && " +
+                    "(am start-foreground-service -n com.salajuegos.ejocoverlay/.OverlayService || " +
+                    "am startservice -n com.salajuegos.ejocoverlay/.OverlayService || " +
+                    "am start -n com.salajuegos.ejocoverlay/.MainActivity)"
+
+                val streamInstall = conn.open("shell:$cmdInstalar")
+                val salidaInstall = leerStreamCompleto(streamInstall)
+                salidaInstall.contains("Success", ignoreCase = true)
             } catch (_: Exception) {
                 false
             } finally {
@@ -131,6 +153,19 @@ object AdbManager {
                 try { socket?.close() } catch (_: Exception) {}
             }
         }
+    }
+
+    private fun leerStreamCompleto(stream: com.tananaev.adblib.AdbStream): String {
+        val sb = StringBuilder()
+        while (!stream.isClosed) {
+            try {
+                val b = stream.read()
+                if (b != null) sb.append(String(b, Charsets.UTF_8))
+            } catch (_: Exception) {
+                break
+            }
+        }
+        return sb.toString()
     }
 
     suspend fun cambiarAHdmiUniversal(
@@ -161,7 +196,6 @@ object AdbManager {
             }
         }
 
-        // Salto directo a HDMI 1 (TIF estándar + fallback DEFAULT + KEYCODE_TV_INPUT_HDMI_1 = 243)
         val comandoCambio = if (!uriHdmi1.isNullOrBlank()) {
             "am start -a android.intent.action.VIEW -d \"$uriHdmi1\" -f 0x10000000 2>/dev/null || " +
             "am start -a android.intent.action.VIEW -c android.intent.category.DEFAULT -d \"$uriHdmi1\" -f 0x10000000 2>/dev/null; " +
@@ -207,14 +241,12 @@ object AdbManager {
             entradas.add(Entrada(idMatch, puerto, ordenHW))
         }
 
-        // Prioridad absoluta al puerto 1 (sin importar si está conectado o apagado)
         val hdmi1 = entradas.firstOrNull { it.puerto == 1 }
             ?: entradas.filter { it.puerto == 0 }.minByOrNull { it.ordenHW }
             ?: entradas.minByOrNull { if (it.puerto > 0) it.puerto else it.ordenHW }
 
         if (hdmi1 != null) return hdmi1.id
 
-        // Fallback genérico por orden alfabético/HW si el fabricante oculta etiquetas
         return Regex("""([a-zA-Z0-9._]+/\.?[a-zA-Z0-9._]*(?:[Hh][Dd][Mm][Ii]|HW)[a-zA-Z0-9._/]*)""")
             .findAll(salidaTvInput)
             .map { it.groupValues[1] }
@@ -222,7 +254,6 @@ object AdbManager {
             .sorted()
             .firstOrNull()
     }
-
 
     fun limpiarCacheHdmi(context: Context, ip: String) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_HDMI, Context.MODE_PRIVATE)
