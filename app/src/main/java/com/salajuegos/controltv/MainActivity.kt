@@ -636,7 +636,6 @@ class MainActivity : AppCompatActivity() {
             filaAcciones.addView(btnRuido)
             filaAcciones.addView(btnEnergiaUnico)
 
-            // Barra inferior de audio directo: [Vol -] [Mute / Sonido] [Vol +]
             val filaVolumen = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -867,7 +866,7 @@ class MainActivity : AppCompatActivity() {
 
             lifecycleScope.launch {
                 val estadosPorId = ConcurrentHashMap<Int, String>()
-                ids.forEach { id -> estadosPorId[id] = "⏳ ${obtenerNombre(id)}: enviando orden OTA..." }
+                ids.forEach { id -> estadosPorId[id] = "⏳ ${obtenerNombre(id)}: enviando orden..." }
 
                 fun refrescarLogTvs() {
                     txtDetalleTvs.text = ids.joinToString("\n") { id -> estadosPorId[id] ?: "" }
@@ -878,23 +877,58 @@ class MainActivity : AppCompatActivity() {
                     async {
                         if (index > 0) delay(index * 80L)
                         val ip = obtenerIp(id)
-                        val resp = ClienteTvHttp.enviarAccion(
+                        val respOrden = ClienteTvHttp.enviarAccion(
                             ip = ip,
                             accion = "ACTUALIZAR_OTA",
                             url = info.urlApk
                         )
-                        estadosPorId[id] = if (resp != null) {
-                            "✅ ${obtenerNombre(id)} ($ip): Descargando e instalando..."
-                        } else {
-                            "❌ ${obtenerNombre(id)} ($ip): TV sin conexión"
+                        if (respOrden == null) {
+                            estadosPorId[id] = "❌ ${obtenerNombre(id)}: TV sin conexión"
+                            withContext(Dispatchers.Main) { refrescarLogTvs() }
+                            return@async
                         }
-                        withContext(Dispatchers.Main) { refrescarLogTvs() }
+
+                        var terminado = false
+                        for (ciclo in 1..25) {
+                            delay(1500L)
+                            val st = ClienteTvHttp.consultarEstado(ip, esManual = true) ?: continue
+                            when (st.otaEstado) {
+                                "DESCARGANDO" -> {
+                                    estadosPorId[id] = "⬇️ ${obtenerNombre(id)}: ${st.otaDetalle}"
+                                    withContext(Dispatchers.Main) { refrescarLogTvs() }
+                                }
+                                "DESCARGADO" -> {
+                                    estadosPorId[id] = "⚙️ ${obtenerNombre(id)}: Instalando APK..."
+                                    withContext(Dispatchers.Main) { refrescarLogTvs() }
+                                    val cmdInstall = "pm install -r -g /sdcard/Download/ejoc_overlay_update.apk && rm -f /sdcard/Download/ejoc_overlay_update.apk && (am start-foreground-service -n com.salajuegos.ejocoverlay/.OverlayService || am startservice -n com.salajuegos.ejocoverlay/.OverlayService)"
+                                    val out = AdbManager.ejecutar(this@MainActivity, ip, cmdInstall, esAccionManual = true)
+                                    estadosPorId[id] = if (out?.contains("Success", ignoreCase = true) == true) {
+                                        "✅ ${obtenerNombre(id)}: Actualizado"
+                                    } else {
+                                        "⚠️ ${obtenerNombre(id)}: Descargado en Descargas (sin ADB)"
+                                    }
+                                    withContext(Dispatchers.Main) { refrescarLogTvs() }
+                                    terminado = true
+                                    break
+                                }
+                                "ERROR" -> {
+                                    estadosPorId[id] = "❌ ${obtenerNombre(id)}: ${st.otaDetalle}"
+                                    withContext(Dispatchers.Main) { refrescarLogTvs() }
+                                    terminado = true
+                                    break
+                                }
+                            }
+                        }
+                        if (!terminado) {
+                            estadosPorId[id] = "⚠️ ${obtenerNombre(id)}: Tiempo de espera agotado"
+                            withContext(Dispatchers.Main) { refrescarLogTvs() }
+                        }
                     }
                 }.awaitAll()
 
                 btnActualizarCelular.isEnabled = releaseCelular != null
                 btnActualizarTvs.isEnabled = true
-                Toast.makeText(this@MainActivity, "Orden OTA enviada a todas las estaciones", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Actualización de TVs finalizada", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -1334,13 +1368,22 @@ class MainActivity : AppCompatActivity() {
             EstadoSala.online[id] = true
             pintarTarjeta(id)
 
+            // Ráfaga de despertar para atravesar el ahorro DTIM del chip Wi-Fi en 1 solo toque
             ClienteTvHttp.enviarAccion(ip, "ENCENDER")
-
             val cmd = "(am start-foreground-service -n com.salajuegos.ejocoverlay/.OverlayService --es accion PERMITIR || am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion PERMITIR) 2>/dev/null; input keyevent 224"
-            val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
+            var res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
+            if (res == null) {
+                delay(400L)
+                res = AdbManager.ejecutar(this@MainActivity, ip, "input keyevent 224", esAccionManual = true)
+            }
+            if (res == null) {
+                delay(450L)
+                res = AdbManager.ejecutar(this@MainActivity, ip, "input keyevent 224", esAccionManual = true)
+            }
+
             if (res != null) {
                 Toast.makeText(this@MainActivity, "Encendiendo ${obtenerNombre(id)}...", Toast.LENGTH_SHORT).show()
-                delay(3200)
+                delay(3000)
                 ClienteTvHttp.enviarAccion(ip, "HDMI1")
                 AdbManager.cambiarAHdmiUniversal(this@MainActivity, ip)
             } else {
@@ -1394,7 +1437,8 @@ class MainActivity : AppCompatActivity() {
             limpiarMinutosAcumulados(id)
             pintarTarjeta(id)
 
-            val cmd = "rm -f /sdcard/Download/sala_fin.txt /sdcard/Download/sala_pid.txt /sdcard/Download/sala_libre.txt; (am start-foreground-service -n com.salajuegos.ejocoverlay/.OverlayService --es accion CLEAR || am startservice -n com.salajuegos.ejocoverlay/.OverlayService --es accion CLEAR) 2>/dev/null; input keyevent 26"
+            ClienteTvHttp.enviarAccion(ip, "APAGAR")
+            val cmd = "rm -f /sdcard/Download/sala_fin.txt /sdcard/Download/sala_pid.txt /sdcard/Download/sala_libre.txt; input keyevent 26"
             val res = AdbManager.ejecutar(this@MainActivity, ip, cmd, esAccionManual = true)
             if (res != null) {
                 Toast.makeText(this@MainActivity, "Apagando ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
