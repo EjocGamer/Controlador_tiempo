@@ -21,7 +21,9 @@ data class RespuestaTv(
     val volumen: Int,
     val bloqueoVisible: Boolean,
     val otaEstado: String = "IDLE",
-    val otaDetalle: String = ""
+    val otaDetalle: String = "",
+    val hdmiUri: String = "",
+    val mac: String = ""
 )
 
 object ClienteTvHttp {
@@ -39,8 +41,8 @@ object ClienteTvHttp {
                 ruta = "/estado",
                 metodo = "GET",
                 payload = null,
-                intentos = if (esManual) 3 else 2,
-                timeoutMs = if (esManual) 2800 else 2200
+                intentos = if (esManual) 2 else 1,
+                timeoutMs = if (esManual) 2000 else 1800
             )
         }
 
@@ -50,7 +52,9 @@ object ClienteTvHttp {
         minutos: Int = 0,
         porcentaje: Int = -1,
         ts: Long = 0L,
-        url: String = ""
+        url: String = "",
+        intentos: Int = 2,
+        timeoutMs: Int = 2000
     ): RespuestaTv? = withContext(Dispatchers.IO) {
         val json = JSONObject().apply {
             put("accion", accion)
@@ -64,8 +68,8 @@ object ClienteTvHttp {
             ruta = "/accion",
             metodo = "POST",
             payload = json.toString(),
-            intentos = 3,
-            timeoutMs = 2800
+            intentos = intentos,
+            timeoutMs = timeoutMs
         )
     }
 
@@ -90,7 +94,7 @@ object ClienteTvHttp {
                     return@withLock respuesta
                 }
                 if (intento < intentos) {
-                    delay(250L * intento)
+                    delay(180L * intento)
                 }
             }
             null
@@ -141,7 +145,9 @@ object ClienteTvHttp {
                 volumen = obj.optInt("volumen", 50).coerceIn(0, 100),
                 bloqueoVisible = obj.optBoolean("bloqueoVisible", false),
                 otaEstado = obj.optString("otaEstado", "IDLE"),
-                otaDetalle = obj.optString("otaDetalle", "")
+                otaDetalle = obj.optString("otaDetalle", ""),
+                hdmiUri = obj.optString("hdmiUri", ""),
+                mac = obj.optString("mac", "")
             )
         } catch (_: Exception) {
             null
