@@ -192,14 +192,19 @@ class MainActivity : AppCompatActivity() {
         t45: Int,
         t60: Int
     ) {
-        getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).edit()
-            .putString("nombre_$id", nombre.ifBlank { "Estación $id" })
-            .putString("ip_$id", ip)
-            .putInt("tarifa_15_$id", t15)
-            .putInt("tarifa_30_$id", t30)
-            .putInt("tarifa_45_$id", t45)
-            .putInt("tarifa_60_$id", t60)
-            .apply()
+        val ipAnterior = obtenerIp(id)
+        getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).edit().apply {
+            putString("nombre_$id", nombre.ifBlank { "Estación $id" })
+            putString("ip_$id", ip)
+            putInt("tarifa_15_$id", t15)
+            putInt("tarifa_30_$id", t30)
+            putInt("tarifa_45_$id", t45)
+            putInt("tarifa_60_$id", t60)
+            if (ipAnterior != ip) {
+                remove("hdmi_uri_$id")
+                remove("mac_$id")
+            }
+        }.apply()
     }
 
     private fun eliminarEstacion(id: Int) {
@@ -210,7 +215,8 @@ class MainActivity : AppCompatActivity() {
         getSharedPreferences("sala_tvs", Context.MODE_PRIVATE).edit()
             .remove("nombre_$id")
             .remove("ip_$id")
-            .remove("puerto_hdmi_$id")
+            .remove("hdmi_uri_$id")
+            .remove("mac_$id")
             .remove("tarifa_15_$id")
             .remove("tarifa_30_$id")
             .remove("tarifa_45_$id")
@@ -707,7 +713,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val resp = ClienteTvHttp.enviarAccion(obtenerIp(id), "MUTE")
             if (resp != null) {
-                EstadoSala.aplicarRespuesta(id, resp)
+                EstadoSala.aplicarRespuesta(this@MainActivity, id, resp)
                 pintarTarjeta(id)
             } else {
                 Toast.makeText(this@MainActivity, "${obtenerNombre(id)} sin conexión", Toast.LENGTH_SHORT).show()
@@ -720,12 +726,12 @@ class MainActivity : AppCompatActivity() {
             val accion = if (subir) "VOL_UP" else "VOL_DOWN"
             val resp = ClienteTvHttp.enviarAccion(obtenerIp(id), accion)
             if (resp != null) {
-                EstadoSala.aplicarRespuesta(id, resp)
+                EstadoSala.aplicarRespuesta(this@MainActivity, id, resp)
             }
         }
     }
 
-    // ==================== ACTUALIZACIONES OTA (CELULAR Y TVS POR HTTP) ====================
+    // ==================== ACTUALIZACIONES OTA (HTTP + INSTALACIÓN ADB) ====================
 
     private fun mostrarDialogoActualizacionesOta() {
         val contenedor = LinearLayout(this).apply {
@@ -766,7 +772,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val btnActualizarTvs = crearPillBoton(
-            "📺  Descargar Update en TVs",
+            "📺  Actualizar Todos los TVs",
             "#1E293B",
             14f,
             "#475569",
@@ -813,7 +819,7 @@ class MainActivity : AppCompatActivity() {
             if (releaseOverlay != null) {
                 btnActualizarTvs.isEnabled = true
                 btnActualizarTvs.alpha = 1.0f
-                btnActualizarTvs.text = "📺  Descargar en Estaciones ($tagTv)"
+                btnActualizarTvs.text = "📺  Actualizar Estaciones ($tagTv)"
             }
         }
 
@@ -855,7 +861,7 @@ class MainActivity : AppCompatActivity() {
 
             lifecycleScope.launch {
                 val estadosPorId = ConcurrentHashMap<Int, String>()
-                ids.forEach { id -> estadosPorId[id] = "⏳ ${obtenerNombre(id)}: enviando orden HTTP..." }
+                ids.forEach { id -> estadosPorId[id] = "⏳ ${obtenerNombre(id)}: descargando..." }
 
                 fun refrescarLogTvs() {
                     txtDetalleTvs.text = ids.joinToString("\n") { id -> estadosPorId[id] ?: "" }
@@ -887,7 +893,15 @@ class MainActivity : AppCompatActivity() {
                                     withContext(Dispatchers.Main) { refrescarLogTvs() }
                                 }
                                 "DESCARGADO" -> {
-                                    estadosPorId[id] = "✅ ${obtenerNombre(id)}: APK listo en Download (${st.otaDetalle})"
+                                    estadosPorId[id] = "⚙️ ${obtenerNombre(id)}: Instalando..."
+                                    withContext(Dispatchers.Main) { refrescarLogTvs() }
+                                    val cmdInstall = "pm install -r -g /sdcard/Download/ejoc_overlay_update.apk && rm -f /sdcard/Download/ejoc_overlay_update.apk && (am start-foreground-service -n com.salajuegos.ejocoverlay/.OverlayService || am startservice -n com.salajuegos.ejocoverlay/.OverlayService)"
+                                    val out = AdbManager.ejecutar(this@MainActivity, ip, cmdInstall, connectTimeoutMs = 3000, readTimeoutMs = 20000)
+                                    estadosPorId[id] = if (out?.contains("Success", ignoreCase = true) == true) {
+                                        "✅ ${obtenerNombre(id)}: Actualizado"
+                                    } else {
+                                        "⚠️ ${obtenerNombre(id)}: APK listo en Download"
+                                    }
                                     withContext(Dispatchers.Main) { refrescarLogTvs() }
                                     terminado = true
                                     break
@@ -909,7 +923,7 @@ class MainActivity : AppCompatActivity() {
 
                 btnActualizarCelular.isEnabled = releaseCelular != null
                 btnActualizarTvs.isEnabled = true
-                Toast.makeText(this@MainActivity, "Descarga OTA en TVs finalizada", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Actualización de TVs finalizada", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -1156,7 +1170,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val resp = ClienteTvHttp.consultarEstado(obtenerIp(id), esManual = true)
             if (resp != null) {
-                EstadoSala.aplicarRespuesta(id, resp)
+                EstadoSala.aplicarRespuesta(this@MainActivity, id, resp)
             } else {
                 EstadoSala.online[id] = false
             }
@@ -1172,7 +1186,7 @@ class MainActivity : AppCompatActivity() {
                     if (index > 0) delay(index * 60L)
                     val resp = ClienteTvHttp.consultarEstado(obtenerIp(id), esManual = true)
                     if (resp != null) {
-                        EstadoSala.aplicarRespuesta(id, resp)
+                        EstadoSala.aplicarRespuesta(this@MainActivity, id, resp)
                     } else {
                         EstadoSala.online[id] = false
                     }
@@ -1318,7 +1332,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val resp = ClienteTvHttp.enviarAccion(obtenerIp(id), "RUIDO")
             if (resp != null) {
-                EstadoSala.aplicarRespuesta(id, resp)
+                EstadoSala.aplicarRespuesta(this@MainActivity, id, resp)
                 pintarTarjeta(id)
                 Toast.makeText(this@MainActivity, "🔇 Aviso de ruido enviado a ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
             } else {
@@ -1344,18 +1358,47 @@ class MainActivity : AppCompatActivity() {
     private fun encenderTv(id: Int) {
         lifecycleScope.launch {
             val ip = obtenerIp(id)
+            val macCacheada = EstadoSala.obtenerMacCacheada(this@MainActivity, id)
+            var hdmiUri = EstadoSala.obtenerHdmiUriCacheada(this@MainActivity, id)
+
             protegerEnergiaHasta[id] = System.currentTimeMillis() + 8000L
             estadoEnergiaEsperado[id] = true
             EstadoSala.online[id] = true
             pintarTarjeta(id)
 
-            // 1. Autorizar desbloqueo y cambio nativo a HDMI 1 en OverlayService
-            val respHttp = ClienteTvHttp.enviarAccion(ip, "ENCENDER")
-            // 2. Despertar pantalla física del TV por ADB (único uso de ADB)
-            val resAdb = AdbManager.ejecutar(this@MainActivity, ip, "input keyevent 224")
+            // 1. Despertar chip Wi-Fi/Ethernet a nivel de hardware (UDP WoL + ARP)
+            AdbManager.despertarInterfazRed(ip, macCacheada)
+
+            // 2. Ejecutar encendido físico + salto a HDMI 1 por ADB EN PARALELO con HTTP ENCENDER
+            val cmdHdmi = AdbManager.construirComandoCambioHdmi1(hdmiUri)
+            val cmdAdbEncender = "input keyevent 224; $cmdHdmi"
+
+            val jobHttp = async {
+                ClienteTvHttp.enviarAccion(ip, "ENCENDER", intentos = 2, timeoutMs = 1500)
+            }
+            val jobAdb = async {
+                AdbManager.ejecutar(this@MainActivity, ip, cmdAdbEncender, connectTimeoutMs = 1400, readTimeoutMs = 2000)
+            }
+
+            val respHttp = jobHttp.await()
+            val resAdb = jobAdb.await()
+
+            if (respHttp != null) {
+                EstadoSala.aplicarRespuesta(this@MainActivity, id, respHttp)
+                if (respHttp.hdmiUri.isNotBlank()) hdmiUri = respHttp.hdmiUri
+            }
 
             if (respHttp != null || resAdb != null) {
                 Toast.makeText(this@MainActivity, "Encendiendo ${obtenerNombre(id)}...", Toast.LENGTH_SHORT).show()
+                // Refuerzo de salto a HDMI 1 una vez que el panel HDMI termina su handshake (1.8s)
+                delay(1800L)
+                AdbManager.ejecutar(
+                    this@MainActivity,
+                    ip,
+                    AdbManager.construirComandoCambioHdmi1(hdmiUri),
+                    connectTimeoutMs = 1200,
+                    readTimeoutMs = 1500
+                )
             } else {
                 protegerEnergiaHasta.remove(id)
                 EstadoSala.online[id] = false
@@ -1372,7 +1415,7 @@ class MainActivity : AppCompatActivity() {
             if (estabaEnLibre) {
                 val resp = ClienteTvHttp.enviarAccion(ip, "CLEAR")
                 if (resp != null) {
-                    EstadoSala.aplicarRespuesta(id, resp)
+                    EstadoSala.aplicarRespuesta(this@MainActivity, id, resp)
                     setVentanaGracia(id, false)
                     pintarTarjeta(id)
                     Toast.makeText(this@MainActivity, "Tiempo Libre detenido en ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
@@ -1382,7 +1425,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 val resp = ClienteTvHttp.enviarAccion(ip, "ESPERA")
                 if (resp != null) {
-                    EstadoSala.aplicarRespuesta(id, resp)
+                    EstadoSala.aplicarRespuesta(this@MainActivity, id, resp)
                     setVentanaGracia(id, true)
                     pintarTarjeta(id)
                     val acum = obtenerMinutosAcumulados(id)
@@ -1407,10 +1450,11 @@ class MainActivity : AppCompatActivity() {
             limpiarMinutosAcumulados(id)
             pintarTarjeta(id)
 
-            // 1. Limpiar sesión y armar bloqueo en OverlayService por HTTP
-            val respHttp = ClienteTvHttp.enviarAccion(ip, "APAGAR")
-            // 2. Apagar pantalla física del TV por ADB (único uso de ADB)
-            val resAdb = AdbManager.ejecutar(this@MainActivity, ip, "input keyevent 26")
+            val jobHttp = async { ClienteTvHttp.enviarAccion(ip, "APAGAR", intentos = 1, timeoutMs = 1400) }
+            val jobAdb = async { AdbManager.ejecutar(this@MainActivity, ip, "input keyevent 26", connectTimeoutMs = 1400, readTimeoutMs = 1800) }
+
+            val respHttp = jobHttp.await()
+            val resAdb = jobAdb.await()
 
             if (respHttp != null || resAdb != null) {
                 Toast.makeText(this@MainActivity, "Apagando ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
@@ -1426,7 +1470,7 @@ class MainActivity : AppCompatActivity() {
             val ip = obtenerIp(id)
             val resp = ClienteTvHttp.enviarAccion(ip, "LIBRE")
             if (resp != null) {
-                EstadoSala.aplicarRespuesta(id, resp)
+                EstadoSala.aplicarRespuesta(this@MainActivity, id, resp)
                 setVentanaGracia(id, false)
                 pintarTarjeta(id)
                 Toast.makeText(this@MainActivity, "⏱️ Tiempo Libre iniciado en ${obtenerNombre(id)}", Toast.LENGTH_SHORT).show()
@@ -1446,7 +1490,7 @@ class MainActivity : AppCompatActivity() {
                 return@launch
             }
 
-            EstadoSala.aplicarRespuesta(id, resp)
+            EstadoSala.aplicarRespuesta(this@MainActivity, id, resp)
             val minsPrevios = obtenerMinutosAcumulados(id)
             val esGracia = esVentanaGracia(id)
 
@@ -1457,7 +1501,7 @@ class MainActivity : AppCompatActivity() {
                 val totalValor = calcularValorSesion(id, totalFinalMins)
 
                 if (totalFinalMins <= 0 && esGracia) {
-                    ClienteTvHttp.enviarAccion(ip, "CLEAR")?.let { EstadoSala.aplicarRespuesta(id, it) }
+                    ClienteTvHttp.enviarAccion(ip, "CLEAR")?.let { EstadoSala.aplicarRespuesta(this@MainActivity, id, it) }
                     limpiarMinutosAcumulados(id)
                     pintarTarjeta(id)
                     Toast.makeText(this@MainActivity, "Ventana de seguridad cerrada sin cobro pendiente", Toast.LENGTH_SHORT).show()
@@ -1481,7 +1525,7 @@ class MainActivity : AppCompatActivity() {
                     )
                     .setPositiveButton("Confirmar y Cerrar") { _, _ ->
                         lifecycleScope.launch {
-                            ClienteTvHttp.enviarAccion(ip, "CLEAR")?.let { EstadoSala.aplicarRespuesta(id, it) }
+                            ClienteTvHttp.enviarAccion(ip, "CLEAR")?.let { EstadoSala.aplicarRespuesta(this@MainActivity, id, it) }
                             HistorialManager.registrarCierre(this@MainActivity, id, nombreEstacion, totalFinalMins, totalValor)
                             limpiarMinutosAcumulados(id)
                             pintarTarjeta(id)
@@ -1504,7 +1548,7 @@ class MainActivity : AppCompatActivity() {
                     )
                     .setPositiveButton("Confirmar y Cerrar") { _, _ ->
                         lifecycleScope.launch {
-                            ClienteTvHttp.enviarAccion(ip, "CLEAR")?.let { EstadoSala.aplicarRespuesta(id, it) }
+                            ClienteTvHttp.enviarAccion(ip, "CLEAR")?.let { EstadoSala.aplicarRespuesta(this@MainActivity, id, it) }
                             HistorialManager.registrarCierre(this@MainActivity, id, nombreEstacion, minsPrevios, totalValor)
                             limpiarMinutosAcumulados(id)
                             pintarTarjeta(id)
@@ -1531,7 +1575,7 @@ class MainActivity : AppCompatActivity() {
                     sumarMinutosAcumulados(id, minutosExtra)
                 }
                 setVentanaGracia(id, false)
-                EstadoSala.aplicarRespuesta(id, resp)
+                EstadoSala.aplicarRespuesta(this@MainActivity, id, resp)
                 pintarTarjeta(id)
 
                 val acum = obtenerMinutosAcumulados(id)
