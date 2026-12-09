@@ -19,7 +19,9 @@ data class RespuestaTv(
     val segundos: Int,
     val mute: Boolean,
     val volumen: Int,
-    val bloqueoVisible: Boolean
+    val bloqueoVisible: Boolean,
+    val otaEstado: String = "IDLE",
+    val otaDetalle: String = ""
 )
 
 object ClienteTvHttp {
@@ -137,7 +139,9 @@ object ClienteTvHttp {
                 segundos = obj.optInt("segundos", 0),
                 mute = obj.optBoolean("mute", false),
                 volumen = obj.optInt("volumen", 50).coerceIn(0, 100),
-                bloqueoVisible = obj.optBoolean("bloqueoVisible", false)
+                bloqueoVisible = obj.optBoolean("bloqueoVisible", false),
+                otaEstado = obj.optString("otaEstado", "IDLE"),
+                otaDetalle = obj.optString("otaDetalle", "")
             )
         } catch (_: Exception) {
             null
